@@ -4,7 +4,7 @@
  * It never touches API requests (other origin), so no financial data is stored on the device.
  */
 'use strict';
-const VERSION = '15ac41f82184';
+const VERSION = '94361a4e8bb7';
 const CACHE = 'finance-shell-' + VERSION;
 const SHELL = ['./', './index.html', './app.css', './charts.js', './app.js', './config.js', './register.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
