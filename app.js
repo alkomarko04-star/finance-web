@@ -81,6 +81,63 @@
     });
   }
 
+  // ---------- in-memory cache (stale-while-revalidate) ----------
+  // Lives only in this page's memory: never written to device storage, wiped on lock/sign-out
+  // and after every change. Tabs render instantly from it and refresh in the background.
+  var Cache = { data: {}, inflight: {}, gen: 0 };
+  var TX_ALL = { q: '', from: '', to: '', category: '', account: '', type: '', min: '', max: '' };
+  var LOADERS = {
+    bootstrap: function () { return call('bootstrap'); },
+    planList: function () { return call('planList'); },
+    recList: function () { return call('recList'); },
+    invSummary: function () { return call('invSummary'); },
+    settings: function () { return Promise.all([call('emailStatus'), call('ruleList')]); },
+    review: function () { return Promise.all([call('emailStatus'), call('reviewList')]); }
+  };
+  function cacheKey(method, args) { return method + ':' + JSON.stringify(args || {}); }
+  function cachePut(key, d) { Cache.data[key] = { d: d, j: JSON.stringify(d) }; }
+  function clearCache() { Cache = { data: {}, inflight: {}, gen: Cache.gen + 1 }; }
+  /** One request per key at a time; results from before a clearCache() are discarded. */
+  function cachedFetch(key, loader) {
+    if (Cache.inflight[key]) return Cache.inflight[key];
+    var gen = Cache.gen;
+    var p = loader().then(function (d) {
+      if (Cache.gen === gen) { cachePut(key, d); delete Cache.inflight[key]; }
+      return d;
+    }, function (e) {
+      if (Cache.gen === gen) delete Cache.inflight[key];
+      throw e;
+    });
+    Cache.inflight[key] = p;
+    return p;
+  }
+  function typingIn(el) {
+    var a = document.activeElement;
+    return !!(a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  /** Render cached data immediately (if any), then refresh; re-render only if it changed. */
+  function withCache(key, loader, el, alive, render) {
+    var hit = Cache.data[key];
+    var fresh = cachedFetch(key, loader);
+    if (!hit) return fresh.then(function (d) { if (alive()) render(d); });
+    render(hit.d);
+    fresh.then(function (d) {
+      if (alive() && JSON.stringify(d) !== hit.j && !typingIn(el)) render(d);
+    }).catch(function () { /* keep showing cached data */ });
+    return Promise.resolve();
+  }
+  /** Warm the main tabs in the background so the first visit is instant too. */
+  function prefetch() {
+    if (!S.boot) return;
+    var month = S.boot.today.slice(0, 7);
+    var jobs = [
+      [cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }],
+      [cacheKey('txList', TX_ALL), function () { return call('txList', { filters: TX_ALL }); }],
+      ['planList', LOADERS.planList], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
+    ];
+    jobs.forEach(function (j) { if (!Cache.data[j[0]]) cachedFetch(j[0], j[1]).catch(function () {}); });
+  }
+
   // ---------- DOM helpers ----------
   function $(sel) { return document.querySelector(sel); }
   function append(el, c) {
@@ -287,6 +344,7 @@
     if (hadToken) call('logout').then(done, done); else done();
   }
   function signedOut(message) {
+    clearCache();
     clearTimeout(S.idleTimer);
     TokenStore.set(null);
     S.boot = null;
@@ -404,13 +462,16 @@
   function enterApp(res) {
     if (!res || !res.boot) { loadApp(); return; }
     S.boot = res.boot;
-    S.preDash = res.dashboard || null;
+    clearCache();
+    cachePut('bootstrap', res.boot);
+    if (res.dashboard) cachePut(cacheKey('dashboard', { month: res.boot.today.slice(0, 7) }), res.dashboard);
     fmtCache = {};
     applyTheme(S.boot.settings.theme);
     renderShell();
     lastBump = 0;
     bumpIdle();
     go(S.view);
+    setTimeout(prefetch, 400);
   }
 
   function renderShell() {
@@ -471,10 +532,13 @@
 
   /** Reload balances/categories and redraw the current view (after any change). */
   function refreshAll() {
+    clearCache(); // data changed: never show stale numbers after a save/delete
     return call('bootstrap').then(function (b) {
       S.boot = b;
+      cachePut('bootstrap', b);
       updateBadges();
       go(S.view);
+      setTimeout(prefetch, 600);
     }).catch(function (e) { if (e.code !== 'AUTH') toast(e.message); });
   }
 
@@ -503,9 +567,7 @@
 
   function renderDashboard(el, alive) {
     var month = S.month || S.boot.today.slice(0, 7);
-    var pre = !S.month && S.preDash ? S.preDash : null;
-    S.preDash = null; // use preloaded data once, right after login/open
-    return (pre ? Promise.resolve(pre) : call('dashboard', { month: month })).then(function (d) {
+    return withCache(cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
       S.boot.reviewPending = d.reviewPending;
@@ -685,12 +747,21 @@
     function load() {
       S.filters = { q: q.value, from: from.value, to: to.value, category: cat.value, account: acc.value, type: type.value, min: min.value, max: max.value };
       var mine = ++seq;
-      call('txList', { filters: S.filters }).then(function (res) {
+      var key = cacheKey('txList', S.filters);
+      var hit = Cache.data[key];
+      var filters = S.filters;
+      if (hit) show(hit.d);
+      cachedFetch(key, function () { return call('txList', { filters: filters }); }).then(function (res) {
         if (!alive() || mine !== seq) return;
+        if (!hit || JSON.stringify(res) !== hit.j) show(res);
+      }).catch(function (e) { if (alive() && mine === seq && !hit) clear(listBox).appendChild(errorBlock(e)); });
+    }
+    function show(res) {
+      {
         summary.textContent = res.total + ' transaction' + (res.total === 1 ? '' : 's') + ' · spent ' + money(res.sum.expense) + ' · income ' + money(res.sum.income) +
           (res.total > res.items.length ? ' · showing newest ' + res.items.length : '');
         clear(listBox).appendChild(txList(res.items));
-      }).catch(function (e) { if (alive() && mine === seq) clear(listBox).appendChild(errorBlock(e)); });
+      }
     }
     q.addEventListener('input', debounce(load, 300));
     [from, to, cat, acc, type, min, max].forEach(function (x) { x.addEventListener('change', load); });
@@ -830,8 +901,7 @@
 
   // ---------- accounts ----------
   function renderAccounts(el, alive) {
-    return call('bootstrap').then(function (b) {
-      if (!alive()) return;
+    return withCache('bootstrap', LOADERS.bootstrap, el, alive, function (b) {
       S.boot = b;
       clear(el);
       var active = accounts(), archived = accounts(true).filter(function (a) { return a.archived; });
@@ -883,7 +953,7 @@
 
   // ---------- budgets & goals ----------
   function renderPlan(el, alive) {
-    return call('planList').then(function (d) {
+    return withCache('planList', LOADERS.planList, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
       var grid = h('div', { 'class': 'grid' });
@@ -921,13 +991,13 @@
     var m = openModal(editing ? 'Edit budget' : 'Add budget', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
       busy(btn, call('budgetSave', { budget: { category: category.value, monthly_limit: limit.value, warn_pct: warn.value } }))
-        .then(function () { m.close(); toast('Budget saved'); go('plan'); }).catch(function (x) { err.textContent = x.message; });
+        .then(function () { m.close(); toast('Budget saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Category', category), field('Monthly limit', limit), field('Warn at % (blank = default)', warn)),
       err, h('div', { 'class': 'actions' },
         editing ? h('button', { 'class': 'btn btn-danger left', type: 'button', onclick: function () {
           confirmDialog('Remove budget?', 'Remove the budget for ' + b.category + '?', 'Remove').then(function (ok) {
-            if (ok) call('budgetDelete', { category: b.category }).then(function () { m.close(); go('plan'); }).catch(function (x) { err.textContent = x.message; });
+            if (ok) call('budgetDelete', { category: b.category }).then(function () { m.close(); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
           });
         } }, 'Remove') : null,
         h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
@@ -947,13 +1017,13 @@
     var m = openModal(g.id ? 'Edit goal' : 'Add goal', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
       busy(btn, call('goalSave', { goal: { id: g.id, name: name.value, target_amount: target.value, target_date: date.value, linked_account_id: linked.value, saved_amount: linked.value ? 0 : saved.value } }))
-        .then(function () { m.close(); toast('Goal saved'); go(S.view); }).catch(function (x) { err.textContent = x.message; });
+        .then(function () { m.close(); toast('Goal saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Name', name), field('Target amount', target), field('Target date (optional)', date), field('Progress from', linked), fSaved),
       err, h('div', { 'class': 'actions' },
         g.id ? h('button', { 'class': 'btn btn-danger left', type: 'button', onclick: function () {
           confirmDialog('Delete goal?', 'Delete "' + g.name + '"?', 'Delete').then(function (ok) {
-            if (ok) call('goalDelete', { id: g.id }).then(function () { m.close(); go(S.view); }).catch(function (x) { err.textContent = x.message; });
+            if (ok) call('goalDelete', { id: g.id }).then(function () { m.close(); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
           });
         } }, 'Delete') : null,
         h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
@@ -966,7 +1036,7 @@
     return r.interval > 1 ? 'Every ' + r.interval + ' ' + unit + 's' : 'Every ' + unit;
   }
   function renderRecurring(el, alive) {
-    return call('recList').then(function (d) {
+    return withCache('recList', LOADERS.recList, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
       el.appendChild(h('div', { 'class': 'spread', style: 'margin-bottom:14px' },
@@ -1061,7 +1131,7 @@
   // ---------- investments ----------
   function plClass(n) { return n > 0 ? 'pos' : n < 0 ? 'neg' : ''; }
   function renderInvest(el, alive) {
-    return call('invSummary').then(function (d) {
+    return withCache('invSummary', LOADERS.invSummary, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
       var hasBroker = d.brokerageAccounts.some(function (a) { return !a.archived; });
@@ -1216,21 +1286,20 @@
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal('Current price of ' + r.ticker, h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('priceSave', { ticker: r.ticker, price: price.value })).then(function () { m.close(); go('invest'); }).catch(function (y) { err.textContent = y.message; });
+      busy(btn, call('priceSave', { ticker: r.ticker, price: price.value })).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
     } }, h('p', { 'class': 'muted small' }, 'Price per share. There are no live prices: update this whenever you want a fresh valuation.'),
       field('Price', price), err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
 
   // ---------- review queue ----------
   function renderReview(el, alive) {
-    return call('emailStatus').then(function (st) {
-      if (!alive()) return null;
+    return withCache('review', LOADERS.review, el, alive, function (res) {
+      var st = res[0], items = res[1];
       if (!st.isOwner) {
         clear(el).appendChild(h('div', { 'class': 'card' }, h('h2', null, 'Email import'), h('p', { 'class': 'muted', style: 'margin-top:8px' }, st.message)));
-        return null;
+        return;
       }
-      return call('reviewList').then(function (items) {
-        if (!alive()) return;
+      {
         clear(el);
         el.appendChild(h('p', { 'class': 'muted' }, 'Email import is ' + (st.enabled ? 'ON' : 'OFF') + '. Imported items wait here and are never added to your totals until you save them.' +
           (st.parsersReady ? '' : ' (Email parsers are not configured yet, so nothing is imported.)')));
@@ -1252,13 +1321,13 @@
         if (!items.length) list.appendChild(empty('Nothing to review.'));
         c.appendChild(list);
         el.appendChild(c);
-      });
+      }
     });
   }
 
   // ---------- settings ----------
   function renderSettings(el, alive) {
-    return Promise.all([call('emailStatus'), call('ruleList')]).then(function (res) {
+    return withCache('settings', LOADERS.settings, el, alive, function (res) {
       if (!alive()) return;
       var st = res[0], rules = res[1];
       clear(el);
@@ -1291,6 +1360,7 @@
       busy(btn, call('settingsSave', { settings: { theme: theme.value, currency: currency.value.toUpperCase(), locale: locale.value, decimals: decimals.value,
         budget_warn_pct: warn.value, avg_includes_fees: fees.checked ? 'true' : 'false' } })).then(function (ns) {
         S.boot.settings = ns; fmtCache = {}; applyTheme(ns.theme); toast('Preferences saved');
+        clearCache(); cachePut('bootstrap', S.boot); setTimeout(prefetch, 600); // e.g. fee mode changes investment numbers
       }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Theme', theme), field('Currency (ISO code)', currency), field('Number format locale', locale, h('span', { 'class': 'hint' }, 'id-ID shows Rp 1.234.567')),
@@ -1337,7 +1407,8 @@
     showStatus(st);
     toggle.addEventListener('change', function () {
       toggle.disabled = true;
-      call('emailSetEnabled', { enabled: toggle.checked }).then(function (s) { toggle.checked = s.enabled; showStatus(s); toast('Email import ' + (s.enabled ? 'enabled' : 'disabled')); })
+      call('emailSetEnabled', { enabled: toggle.checked }).then(function (s) {
+        delete Cache.data.settings; delete Cache.data.review; toggle.checked = s.enabled; showStatus(s); toast('Email import ' + (s.enabled ? 'enabled' : 'disabled')); })
         .catch(function (x) { toggle.checked = !toggle.checked; toast(x.message); })
         .then(function () { toggle.disabled = false; });
     });
@@ -1346,7 +1417,8 @@
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () {
       err.textContent = '';
-      busy(btn, call('emailSetAllowlist', { list: allow.value.split(/\n+/) })).then(function (s) { allow.value = s.allowlist.join('\n'); toast('Sender allowlist saved'); })
+      busy(btn, call('emailSetAllowlist', { list: allow.value.split(/\n+/) })).then(function (s) {
+        delete Cache.data.settings; allow.value = s.allowlist.join('\n'); toast('Sender allowlist saved'); })
         .catch(function (x) { err.textContent = x.message; });
     } }, 'Save senders');
     c.appendChild(h('label', { 'class': 'switch' }, toggle, 'Import from my Gmail'));
@@ -1385,7 +1457,7 @@
       list.appendChild(h('div', { 'class': 'list-item' },
         h('div', null, h('span', { 'class': 'title' + (cat.archived ? ' muted' : '') }, cat.name), ' ', h('span', { 'class': 'badge' }, cat.kind), cat.archived ? h('span', { 'class': 'badge', style: 'margin-left:4px' }, 'archived') : null),
         h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function (e) {
-          busy(e.target, call('catSave', { category: { name: cat.name, kind: cat.kind, archived: !cat.archived } })).then(function (r) { S.boot.categories = r.categories; go('settings'); }).catch(function (x) { toast(x.message); });
+          busy(e.target, call('catSave', { category: { name: cat.name, kind: cat.kind, archived: !cat.archived } })).then(function () { refreshAll(); }).catch(function (x) { toast(x.message); });
         } }, cat.archived ? 'Restore' : 'Archive')));
     });
     var name = input({ maxlength: 40, placeholder: 'New category' });
@@ -1395,7 +1467,7 @@
     c.appendChild(list);
     c.appendChild(h('form', { 'class': 'row', style: 'margin-top:12px;flex-wrap:nowrap', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('catSave', { isNew: true, category: { name: name.value, kind: kind.value } })).then(function (r) { S.boot.categories = r.categories; go('settings'); toast('Category added'); }).catch(function (x) { err.textContent = x.message; });
+      busy(btn, call('catSave', { isNew: true, category: { name: name.value, kind: kind.value } })).then(function () { toast('Category added'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } }, name, kind, btn));
     c.appendChild(err);
     return c;
@@ -1407,7 +1479,7 @@
     rules.forEach(function (r) {
       list.appendChild(h('div', { 'class': 'list-item' }, h('div', null, h('div', { 'class': 'title' }, r.merchant_key), h('div', { 'class': 'meta' }, '→ ' + r.category)),
         h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function (e) {
-          busy(e.target, call('ruleDelete', { key: r.merchant_key })).then(function () { go('settings'); }).catch(function (x) { toast(x.message); });
+          busy(e.target, call('ruleDelete', { key: r.merchant_key })).then(function () { refreshAll(); }).catch(function (x) { toast(x.message); });
         } }, 'Forget')));
     });
     if (!rules.length) list.appendChild(empty('No rules learned yet.'));
