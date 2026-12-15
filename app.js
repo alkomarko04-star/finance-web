@@ -390,7 +390,7 @@
   var NAV = [['dashboard', 'Dashboard', 'home'], ['transactions', 'Transactions', 'list'], ['accounts', 'Accounts', 'wallet'],
     ['plan', 'Budgets & goals', 'target'], ['recurring', 'Recurring', 'repeat'], ['invest', 'Investments', 'chart'],
     ['review', 'Review queue', 'inbox'], ['settings', 'Settings', 'gear']];
-  var MORE = ['accounts', 'plan', 'recurring', 'review', 'settings'];
+  var MORE = ['plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
 
   function loadApp() {
     clear($('#root')).appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
@@ -425,7 +425,7 @@
     var bottom = h('nav', { 'class': 'bottomnav', 'aria-label': 'Main' },
       bn('dashboard', 'Home', 'home'), bn('transactions', 'Activity', 'list'),
       h('button', { 'class': 'fab', type: 'button', 'aria-label': 'Add transaction', onclick: function () { openTxForm(); } }, '+'),
-      bn('invest', 'Invest', 'chart'), bn('more', 'More', 'more'));
+      bn('accounts', 'Accounts', 'wallet'), bn('more', 'More', 'more'));
     root.appendChild(h('div', { 'class': 'app' }, side, main));
     root.appendChild(bottom);
     updateBadges();
