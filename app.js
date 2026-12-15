@@ -334,10 +334,12 @@
     function submit() {
       if (pin.value.length !== 6) { err.textContent = 'Enter all 6 digits.'; return; }
       err.textContent = '';
-      busy(btn, call('login', { profile: p.id, pin: pin.value })).then(function (res) {
+      btn.textContent = 'Unlocking...';
+      busy(btn, call('login', { profile: p.id, pin: pin.value, home: true })).then(function (res) {
         TokenStore.set(res.token);
-        loadApp();
+        enterApp(res);
       }).catch(function (e) {
+        btn.textContent = 'Unlock';
         err.textContent = e.message;
         pin.value = '';
         pin.focus();
@@ -362,9 +364,9 @@
       err.textContent = '';
       if (!/^\d{6}$/.test(pin1.value)) { err.textContent = 'PIN must be exactly 6 digits.'; return; }
       if (pin1.value !== pin2.value) { err.textContent = 'The two PINs do not match.'; return; }
-      busy(btn, call('setupPin', { profile: p.id, code: code.value, pin: pin1.value })).then(function (res) {
+      busy(btn, call('setupPin', { profile: p.id, code: code.value, pin: pin1.value, home: true })).then(function (res) {
         TokenStore.set(res.token);
-        loadApp();
+        enterApp(res);
       }).catch(function (e) { err.textContent = e.message; });
     }
     authFrame([
@@ -392,17 +394,23 @@
     ['review', 'Review queue', 'inbox'], ['settings', 'Settings', 'gear']];
   var MORE = ['plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
 
+  /** Open the app with an existing session: one request for profile + dashboard. */
   function loadApp() {
     clear($('#root')).appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
-    call('bootstrap').then(function (boot) {
-      S.boot = boot;
-      fmtCache = {};
-      applyTheme(boot.settings.theme);
-      renderShell();
-      lastBump = 0;
-      bumpIdle();
-      go(S.view);
-    }).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); });
+    call('home').then(enterApp).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); });
+  }
+
+  /** res: { boot, dashboard? } from home/login/setupPin. */
+  function enterApp(res) {
+    if (!res || !res.boot) { loadApp(); return; }
+    S.boot = res.boot;
+    S.preDash = res.dashboard || null;
+    fmtCache = {};
+    applyTheme(S.boot.settings.theme);
+    renderShell();
+    lastBump = 0;
+    bumpIdle();
+    go(S.view);
   }
 
   function renderShell() {
@@ -495,7 +503,9 @@
 
   function renderDashboard(el, alive) {
     var month = S.month || S.boot.today.slice(0, 7);
-    return call('dashboard', { month: month }).then(function (d) {
+    var pre = !S.month && S.preDash ? S.preDash : null;
+    S.preDash = null; // use preloaded data once, right after login/open
+    return (pre ? Promise.resolve(pre) : call('dashboard', { month: month })).then(function (d) {
       if (!alive()) return;
       clear(el);
       S.boot.reviewPending = d.reviewPending;
