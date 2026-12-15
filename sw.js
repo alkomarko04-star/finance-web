@@ -1,10 +1,11 @@
 /*
  * Service worker: caches ONLY the app shell (HTML/CSS/JS/icons) so the app opens instantly
  * and shows a clear "offline" message without a connection.
- * It never touches API requests (other origin), so no financial data is stored on the device.
+ * It never touches API requests (other origin). (The app itself keeps the last data seen in
+ * localStorage for speed; see README "Speed and device storage".)
  */
 'use strict';
-const VERSION = '61ca461ef642';
+const VERSION = '5ff908f2e8de';
 const CACHE = 'finance-shell-' + VERSION;
 const SHELL = ['./', './index.html', './app.css', './charts.js', './app.js', './config.js', './register.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
@@ -28,8 +29,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return; // API and anything external: straight to network
 
   if (req.mode === 'navigate') {
-    // Network first so updates show up; fall back to the cached shell offline.
-    event.respondWith(fetch(req).catch(() => caches.match('./index.html')));
+    // Cache first for an instant open. A new deploy changes VERSION, so the browser installs
+    // the new shell in the background and the next open uses it.
+    event.respondWith(caches.match('./index.html').then((hit) => hit || fetch(req)));
     return;
   }
   event.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));

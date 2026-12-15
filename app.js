@@ -6,28 +6,37 @@
    * inserted with textContent / createTextNode (via h()). No innerHTML.
    * ===================================================================== */
 
-  // ---------- session token: sessionStorage, else in-memory ----------
-  var TokenStore = (function () {
-    var KEY = 'fin.session';
-    var mem = null;
-    var persistent = false;
+  // ---------- device storage ----------
+  // Speed over device privacy (owner's decision): the session token and the last data seen are
+  // kept in localStorage so the app opens instantly. Falls back to sessionStorage, then memory,
+  // where storage is blocked (e.g. some browsers inside the Apps Script iframe).
+  function probeStorage(name) {
     try {
-      var probe = '__probe__' + Date.now();
-      window.sessionStorage.setItem(probe, '1');
-      persistent = window.sessionStorage.getItem(probe) === '1';
-      window.sessionStorage.removeItem(probe);
-    } catch (e) { persistent = false; }
+      var s = window[name];
+      var k = '__probe__' + Date.now();
+      s.setItem(k, '1');
+      var ok = s.getItem(k) === '1';
+      s.removeItem(k);
+      return ok ? s : null;
+    } catch (e) { return null; }
+  }
+  var STORE = probeStorage('localStorage') || probeStorage('sessionStorage');
+  var Persist = {
+    ok: !!STORE,
+    get: function (k) { if (!STORE) return null; try { var v = STORE.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
+    set: function (k, v) { if (!STORE) return; try { STORE.setItem(k, JSON.stringify(v)); } catch (e) { /* quota: ignore */ } },
+    del: function (k) { if (!STORE) return; try { STORE.removeItem(k); } catch (e) { /* ignore */ } },
+    clearAll: function () {
+      if (!STORE) return;
+      try { Object.keys(STORE).filter(function (k) { return k.indexOf('fin.') === 0; }).forEach(function (k) { STORE.removeItem(k); }); } catch (e) { /* ignore */ }
+    }
+  };
+  var TokenStore = (function () {
+    var mem = null;
     return {
-      persistent: persistent,
-      get: function () {
-        if (persistent) { try { return window.sessionStorage.getItem(KEY) || mem; } catch (e) { /* fall through */ } }
-        return mem;
-      },
-      set: function (v) {
-        mem = v || null;
-        if (!persistent) return;
-        try { if (v) window.sessionStorage.setItem(KEY, v); else window.sessionStorage.removeItem(KEY); } catch (e) { /* memory only */ }
-      }
+      persistent: Persist.ok,
+      get: function () { return mem || Persist.get('fin.session'); },
+      set: function (v) { mem = v || null; if (v) Persist.set('fin.session', v); else Persist.del('fin.session'); }
     };
   })();
 
@@ -67,12 +76,26 @@
     }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
+  var MUTATIONS = { txSave: 1, txDelete: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
+    goalSave: 1, goalDelete: 1, recSave: 1, recDelete: 1, recPost: 1, recSkip: 1, tradeSave: 1, tradeDelete: 1,
+    divSave: 1, divDelete: 1, priceSave: 1, settingsSave: 1, reviewDismiss: 1 };
+
   function call(method, args) {
-    return send(method, args || {}).then(function (res) {
-      if (res && res.ok) return res.data;
+    args = args || {};
+    var q = null;
+    if (MUTATIONS[method]) {
+      // Ask the server to return fresh data for the current screen with the change (one round trip).
+      q = viewQuery();
+      args = Object.assign({}, args, { _after: q ? { method: q.method, args: q.args } : { method: '' } });
+    }
+    return send(method, args).then(function (res) {
+      if (res && res.ok) {
+        if (MUTATIONS[method]) S.lastAfter = res.after && res.after.boot ? { boot: res.after.boot, view: res.after.view, key: q && res.after.view ? q.key : null } : null;
+        return res.data;
+      }
       var err = new Error((res && res.error) || 'Request failed.');
       err.code = res && res.code;
-      if (err.code === 'AUTH' && method !== 'logout') signedOut(err.message);
+      if (err.code === 'AUTH' && method !== 'logout' && TokenStore.get()) signedOut(err.message);
       throw err;
     }, function () {
       var err = new Error(navigator.onLine === false ? 'You are offline. Connect to the internet and try again.' : 'Could not reach the server. Check your connection and try again.');
@@ -81,10 +104,51 @@
     });
   }
 
-  // ---------- in-memory cache (stale-while-revalidate) ----------
-  // Lives only in this page's memory: never written to device storage, wiped on lock/sign-out
-  // and after every change. Tabs render instantly from it and refresh in the background.
+  // ---------- data cache (stale-while-revalidate, saved per profile on the device) ----------
+  // Every screen renders instantly from the last data seen, then refreshes in the background.
+  // After a change, entries are marked stale (still shown) and refreshed.
   var Cache = { data: {}, inflight: {}, gen: 0 };
+  var persistTimer = null;
+  function profileKey() { return S.boot ? 'fin.cache.' + S.boot.profile.id : null; }
+  function persistCache() {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(function () {
+      var k = profileKey();
+      if (!k) return;
+      var out = {};
+      var allTx = cacheKey('txList', TX_ALL);
+      Object.keys(Cache.data).forEach(function (key) {
+        if (key.indexOf('txList:') === 0 && key !== allTx) return; // don't save every search/filter
+        out[key] = Cache.data[key].d;
+      });
+      Persist.set(k, out);
+    }, 400);
+  }
+  /** Load this profile's saved screens into memory, marked stale (shown at once, then refreshed). */
+  function hydrateCache(profileId) {
+    var saved = Persist.get('fin.cache.' + profileId) || {};
+    Object.keys(saved).forEach(function (key) {
+      if (!Cache.data[key]) Cache.data[key] = { d: saved[key], j: JSON.stringify(saved[key]), stale: true };
+    });
+    return saved;
+  }
+  /** Data changed: keep showing what we have, but refresh everything. */
+  function invalidateCache() {
+    Cache.gen++;
+    Cache.inflight = {};
+    Object.keys(Cache.data).forEach(function (k) { Cache.data[k].stale = true; });
+  }
+  function viewQuery() {
+    if (!S.boot) return null;
+    switch (S.view) {
+      case 'dashboard': { var month = S.month || S.boot.today.slice(0, 7); return { key: cacheKey('dashboard', { month: month }), method: 'dashboard', args: { month: month } }; }
+      case 'transactions': return { key: cacheKey('txList', S.filters), method: 'txList', args: { filters: S.filters } };
+      case 'plan': return { key: 'planList', method: 'planList', args: {} };
+      case 'recurring': return { key: 'recList', method: 'recList', args: {} };
+      case 'invest': return { key: 'invSummary', method: 'invSummary', args: {} };
+      default: return null; // accounts uses bootstrap, which always comes back
+    }
+  }
   var TX_ALL = { q: '', from: '', to: '', category: '', account: '', type: '', min: '', max: '' };
   var LOADERS = {
     bootstrap: function () { return call('bootstrap'); },
@@ -95,7 +159,10 @@
     review: function () { return Promise.all([call('emailStatus'), call('reviewList')]); }
   };
   function cacheKey(method, args) { return method + ':' + JSON.stringify(args || {}); }
-  function cachePut(key, d) { Cache.data[key] = { d: d, j: JSON.stringify(d) }; }
+  function cachePut(key, d) { Cache.data[key] = { d: d, j: JSON.stringify(d), t: Date.now() }; persistCache(); }
+  /** Fetched within the last few seconds and not invalidated: no need to ask the server again. */
+  function isFresh(c) { return !!(c && !c.stale && c.t && Date.now() - c.t < 8000); }
+  /** Memory only (used on sign-out / profile switch). The saved copy stays for that profile. */
   function clearCache() { Cache = { data: {}, inflight: {}, gen: Cache.gen + 1 }; }
   /** One request per key at a time; results from before a clearCache() are discarded. */
   function cachedFetch(key, loader) {
@@ -118,6 +185,7 @@
   /** Render cached data immediately (if any), then refresh; re-render only if it changed. */
   function withCache(key, loader, el, alive, render) {
     var hit = Cache.data[key];
+    if (isFresh(hit)) { render(hit.d); return Promise.resolve(); }
     var fresh = cachedFetch(key, loader);
     if (!hit) return fresh.then(function (d) { if (alive()) render(d); });
     render(hit.d);
@@ -135,7 +203,10 @@
       [cacheKey('txList', TX_ALL), function () { return call('txList', { filters: TX_ALL }); }],
       ['planList', LOADERS.planList], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
     ];
-    jobs.forEach(function (j) { if (!Cache.data[j[0]]) cachedFetch(j[0], j[1]).catch(function () {}); });
+    jobs.forEach(function (j) {
+      var c = Cache.data[j[0]];
+      if (!c || c.stale) cachedFetch(j[0], j[1]).catch(function () {});
+    });
   }
 
   // ---------- DOM helpers ----------
@@ -358,7 +429,7 @@
   function authFrame(children) {
     var root = clear($('#root'));
     var cardEl = h('div', { 'class': 'auth-card' }, children);
-    if (!TokenStore.persistent) cardEl.appendChild(h('p', { 'class': 'hint', style: 'margin-top:16px' }, 'This browser blocks session storage here, so a page refresh will ask you to sign in again.'));
+    if (!TokenStore.persistent) cardEl.appendChild(h('p', { 'class': 'hint', style: 'margin-top:16px' }, 'This browser blocks storage here, so a page refresh will ask you to sign in again.'));
     root.appendChild(h('div', { 'class': 'auth' }, cardEl));
   }
 
@@ -368,7 +439,14 @@
     err.textContent = message || '';
     var list = h('div', { 'class': 'profile-pick' }, h('div', { 'class': 'loading' }, 'Loading...'));
     authFrame([h('h1', null, 'Finance'), h('p', { 'class': 'muted' }, 'Choose your profile'), err, list]);
+    var saved = Persist.get('fin.profiles');
+    var savedJson = saved ? JSON.stringify(saved) : '';
+    if (saved) drawProfiles(saved); // instant; refreshed below (lock status etc.)
     call('profiles').then(function (profiles) {
+      Persist.set('fin.profiles', profiles);
+      if (JSON.stringify(profiles) !== savedJson && document.body.contains(list)) drawProfiles(profiles);
+    }).catch(function (e) { if (!saved) err.textContent = e.message; });
+    function drawProfiles(profiles) {
       clear(list);
       profiles.forEach(function (p) {
         var badge = !p.ready ? 'Not set up' : p.lockedMinutes ? 'Locked ' + p.lockedMinutes + ' min' : !p.hasPin ? 'Set PIN' : '';
@@ -376,7 +454,7 @@
           onclick: function () { if (p.hasPin) showPin(p); else showSetup(p); } },
           h('span', null, p.name), badge ? h('span', { 'class': 'badge' }, badge) : null));
       });
-    }).catch(function (e) { err.textContent = e.message; });
+    }
   }
 
   function pinInput(props) {
@@ -452,25 +530,50 @@
     ['review', 'Review queue', 'inbox'], ['settings', 'Settings', 'gear']];
   var MORE = ['plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
 
-  /** Open the app with an existing session: one request for profile + dashboard. */
+  /**
+   * Open the app with an existing session. If this device has saved data for the last profile,
+   * show it immediately and refresh in the background (an expired session goes to the PIN
+   * screen). Otherwise one request for profile + dashboard.
+   */
   function loadApp() {
+    var pid = Persist.get('fin.lastProfile');
+    var saved = pid ? Persist.get('fin.cache.' + pid) : null;
+    if (saved && saved.bootstrap && saved.bootstrap.profile && saved.bootstrap.profile.id === pid) {
+      startShell(saved.bootstrap);
+      cachedFetch('bootstrap', LOADERS.bootstrap).then(function (b) {
+        if (!S.boot) return;
+        S.boot = b;
+        applyTheme(b.settings.theme);
+        updateBadges();
+        setTimeout(prefetch, 300);
+      }).catch(function (e) { if (e.code !== 'AUTH' && e.code !== 'NET') toast(e.message); });
+      return;
+    }
     clear($('#root')).appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
     call('home').then(enterApp).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); });
   }
 
-  /** res: { boot, dashboard? } from home/login/setupPin. */
-  function enterApp(res) {
-    if (!res || !res.boot) { loadApp(); return; }
-    S.boot = res.boot;
+  /** Draw the app for a profile from whatever data is available (saved copy or fresh). */
+  function startShell(boot, fresh) {
     clearCache();
-    cachePut('bootstrap', res.boot);
-    if (res.dashboard) cachePut(cacheKey('dashboard', { month: res.boot.today.slice(0, 7) }), res.dashboard);
+    S.boot = boot;
+    Object.keys(fresh || {}).forEach(function (k) { cachePut(k, fresh[k]); }); // fresh first, so hydrate won't override
+    hydrateCache(boot.profile.id);
+    Persist.set('fin.lastProfile', boot.profile.id);
     fmtCache = {};
-    applyTheme(S.boot.settings.theme);
+    applyTheme(boot.settings.theme);
     renderShell();
     lastBump = 0;
     bumpIdle();
     go(S.view);
+  }
+
+  /** res: { boot, dashboard? } from home/login/setupPin. */
+  function enterApp(res) {
+    if (!res || !res.boot) { clear($('#root')); call('home').then(enterApp).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); }); return; }
+    var fresh = { bootstrap: res.boot };
+    if (res.dashboard) fresh[cacheKey('dashboard', { month: res.boot.today.slice(0, 7) })] = res.dashboard;
+    startShell(res.boot, fresh);
     setTimeout(prefetch, 400);
   }
 
@@ -532,7 +635,19 @@
 
   /** Reload balances/categories and redraw the current view (after any change). */
   function refreshAll() {
-    clearCache(); // data changed: never show stale numbers after a save/delete
+    var after = S.lastAfter;
+    S.lastAfter = null;
+    invalidateCache(); // everything refreshes; screens keep showing what they have meanwhile
+    if (after && after.boot) {
+      // The save already returned fresh balances (and the current screen): no extra request.
+      S.boot = after.boot;
+      cachePut('bootstrap', after.boot);
+      if (after.key && after.view) cachePut(after.key, after.view);
+      updateBadges();
+      go(S.view);
+      setTimeout(prefetch, 300);
+      return Promise.resolve();
+    }
     return call('bootstrap').then(function (b) {
       S.boot = b;
       cachePut('bootstrap', b);
@@ -751,6 +866,7 @@
       var hit = Cache.data[key];
       var filters = S.filters;
       if (hit) show(hit.d);
+      if (isFresh(hit)) return;
       cachedFetch(key, function () { return call('txList', { filters: filters }); }).then(function (res) {
         if (!alive() || mine !== seq) return;
         if (!hit || JSON.stringify(res) !== hit.j) show(res);
@@ -1360,7 +1476,7 @@
       busy(btn, call('settingsSave', { settings: { theme: theme.value, currency: currency.value.toUpperCase(), locale: locale.value, decimals: decimals.value,
         budget_warn_pct: warn.value, avg_includes_fees: fees.checked ? 'true' : 'false' } })).then(function (ns) {
         S.boot.settings = ns; fmtCache = {}; applyTheme(ns.theme); toast('Preferences saved');
-        clearCache(); cachePut('bootstrap', S.boot); setTimeout(prefetch, 600); // e.g. fee mode changes investment numbers
+        invalidateCache(); cachePut('bootstrap', S.boot); setTimeout(prefetch, 600); // e.g. fee mode changes investment numbers
       }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Theme', theme), field('Currency (ISO code)', currency), field('Number format locale', locale, h('span', { 'class': 'hint' }, 'id-ID shows Rp 1.234.567')),
