@@ -209,6 +209,27 @@ textarea.input { min-height: 120px; resize: vertical; }
 .tx-row .amt { text-align: right; font-weight: 600; }
 .tx-head { cursor: default; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); font-weight: 600; }
 .tx-head:hover { background: transparent; }
+.modal.wide { max-width: 880px; }
+.imp-sec { border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+.imp-sec h3 { margin: 0 0 8px; font-size: 15px; }
+.imp-map { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr); gap: 8px 12px; align-items: center; }
+.imp-rows { max-height: 46vh; overflow: auto; }
+.imp-row { display: grid; grid-template-columns: 24px 132px 1fr 150px 128px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--hair); }
+.imp-row:last-child { border-bottom: 0; }
+.imp-row.off { opacity: .45; }
+.imp-row .input { padding: 6px 8px; min-height: 0; font-size: 14px; }
+.imp-row .imp-desc { min-width: 0; }
+.imp-row .imp-desc .t { font-weight: 550; overflow-wrap: anywhere; }
+.imp-row .imp-msg { grid-column: 2 / -1; font-size: 12px; }
+.imp-msg.bad { color: var(--critical-text); } .imp-msg.warn { color: var(--warning-text); }
+@media (max-width: 720px) {
+  .imp-row { grid-template-columns: 24px 1fr 1fr; }
+  .imp-row .imp-desc { grid-column: 2 / -1; order: -1; }
+  .imp-row > .stack, .imp-row > .badge { grid-column: 2 / -1; }
+  .imp-row > .stack { flex-direction: row; }
+  .imp-row > .stack > * { flex: 1; min-width: 0; }
+  .imp-map { grid-template-columns: 1fr; }
+}
 .dup-box { border: 1px solid var(--warning); border-radius: 12px; padding: 12px; margin-top: 12px; }
 
 /* ---------- tables ---------- */

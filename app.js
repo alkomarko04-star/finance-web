@@ -76,7 +76,7 @@
     }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
-  var MUTATIONS = { txSave: 1, txDelete: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
+  var MUTATIONS = { txSave: 1, txDelete: 1, importSave: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
     goalSave: 1, goalDelete: 1, recSave: 1, recDelete: 1, recPost: 1, recSkip: 1, tradeSave: 1, tradeDelete: 1,
     divSave: 1, divDelete: 1, priceSave: 1, settingsSave: 1, reviewDismiss: 1 };
 
@@ -975,7 +975,7 @@
   }
   function txTitle(t) {
     if (t.type === 'transfer') return t.merchant || 'Transfer';
-    if (t.type === 'adjustment') return 'Balance adjustment';
+    if (t.type === 'adjustment') return t.source === 'import' && t.merchant ? t.merchant : 'Balance adjustment';
     return t.merchant || t.category || typeLabel(t.type);
   }
   function initials(text) {
@@ -993,8 +993,8 @@
     return iso.slice(0, 4) === today.slice(0, 4) ? shortDate(iso) : fmtDate(iso);
   }
   function txItem(t) {
-    var acct = t.type === 'transfer' ? accName(t.account_id) + ' → ' + accName(t.to_account_id) : accName(t.account_id);
-    var cat = t.type === 'transfer' ? 'Transfer' : t.type === 'adjustment' ? 'Adjustment' : (t.category || 'Uncategorized');
+    var acct = t.type === 'transfer' ? accName(t.account_id) + ' → ' + accName(t.to_account_id) : (t.account_id ? accName(t.account_id) : 'Past record');
+    var cat = t.type === 'transfer' ? 'Transfer' : t.type === 'adjustment' ? (t.source === 'import' ? 'Savings' : 'Adjustment') : (t.category || 'Uncategorized');
     var cls = t.type === 'income' ? 'in' : t.type === 'transfer' ? 'tr' : t.type === 'adjustment' ? 'adj' : '';
     var ava = t.type === 'transfer' ? '⇄' : t.type === 'adjustment' ? '±' : initials(txTitle(t));
     return h('button', { 'class': 'tx-item', type: 'button', onclick: function () { openTxForm(t); } },
@@ -1116,7 +1116,8 @@
     var err = errBox();
     var amount = input({ inputmode: 'decimal', autocomplete: 'off', placeholder: 'e.g. 50.000 or 50rb', value: t.amount === '' || t.amount == null ? '' : String(t.amount), 'data-autofocus': true });
     var date = input({ type: 'date', value: t.date, required: true });
-    var account = select(accountOptions(t.account_id), t.account_id);
+    var pastRecord = editing && !t.account_id && t.source === 'import';
+    var account = select(accountOptions(t.account_id, pastRecord ? 'No account (past record)' : null), t.account_id);
     var toAccount = select(accountOptions(t.to_account_id, 'Choose account'), t.to_account_id);
     var merchant = input({ value: t.merchant, maxlength: 100, autocomplete: 'off', placeholder: 'Merchant or payee' });
     var category = h('select', { 'class': 'input' });
@@ -2128,6 +2129,7 @@
       grid.appendChild(securityCard());
       if (EMAIL_IMPORT) grid.appendChild(emailCard(st));
       grid.appendChild(exportCard());
+      grid.appendChild(importCard());
       grid.appendChild(categoriesCard());
       grid.appendChild(h('div', { 'class': 'card span-12' }, h('h2', null, 'Privacy'),
         h('p', { 'class': 'muted small', style: 'margin-top:8px' }, 'Your data is stored in a Google Sheet that only this profile reads through the app. The PIN separates the two profiles inside the app, but the Google account that owns the app can open both spreadsheets directly.')));
@@ -2285,6 +2287,166 @@
         { onClose: function () { if (url) URL.revokeObjectURL(url); } });
     }).catch(function (e) { toast(e.message); });
   }
+  // ---------- import past records from a Google Sheet ----------
+  function importCard() {
+    var c = card('Import from Google Sheet', 'One-time, for past records', 'span-6');
+    c.appendChild(h('p', { 'class': 'hint' }, 'Copy the rows of a sheet where you tracked your money by hand and paste them here. They are saved as past records without an account, so they show in your monthly totals, categories and budgets but do not change any balance.'));
+    c.appendChild(h('div', { 'class': 'row', style: 'margin-top:10px' }, h('button', { 'class': 'btn btn-sm', type: 'button', onclick: openImport }, 'Import rows')));
+    return c;
+  }
+  var IMPORT_ISSUES = { no_date: 'No date', bad_date: 'Date not understood', no_amount: 'No amount', bad_amount: 'Amount not understood',
+    two_amounts: 'Has both money in and money out', no_category: 'No category' };
+  var IMPORT_WARNINGS = { small_amount: 'Very small amount, check it is not a typo', date_order: 'Check the day and month' };
+  function openImport() {
+    var ta = h('textarea', { 'class': 'input', rows: 8, maxlength: 90000, 'data-autofocus': true,
+      placeholder: 'In Google Sheets, select the rows (include the header row with TANGGAL, DESKRIPSI, KATEGORI, UANG MASUK, UANG KELUAR), copy, and paste here. A whole tab works too.' });
+    var err = errBox();
+    var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Read rows');
+    var m = openModal('Import from Google Sheet', h('form', { 'class': 'stack', onsubmit: function (e) {
+      e.preventDefault();
+      if (!ta.value.trim()) { err.textContent = 'Paste the rows first.'; return; }
+      busy(btn, call('importPreview', { text: ta.value })).then(function (p) { m.close(); openImportPreview(p); }).catch(function (x) { err.textContent = x.message; });
+    } },
+      h('p', { 'class': 'muted small' }, 'Nothing is saved yet. Next you will match the categories and check every row.'),
+      ta, err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
+  }
+  function openImportPreview(p) {
+    var cats = S.boot.categories;
+    var rows = p.rows.map(function (r) {
+      return { src: r, on: !r.already, date: r.date, amount: r.amount == null ? '' : String(r.amount), type: r.type, cat: '' };
+    });
+    var map = {};
+    p.categories.forEach(function (c) { map[c.sheet.toUpperCase()] = c.suggest; });
+    var savingsRows = rows.filter(function (r) { return r.src.savings; });
+    var err = errBox();
+    var saveBtn = h('button', { 'class': 'btn btn-primary', type: 'button', onclick: save }, 'Import');
+    var onlyCheck = false;
+    var summary = h('p', { 'class': 'small' });
+
+    function catOptions(kind, current) {
+      var list = cats.filter(function (c) { return c.kind === kind && !c.archived; }).map(function (c) { return c.name; });
+      p.categories.forEach(function (c) { var n = map[c.sheet.toUpperCase()]; if (c.kind === kind && n && list.indexOf(n) < 0) list.push(n); });
+      if (current && list.indexOf(current) < 0) list.push(current);
+      return [['', 'Choose a category']].concat(list.sort().map(function (n) { return [n, n]; }));
+    }
+    function rowCat(r) { return r.cat || map[(r.src.sheetCategory || '').toUpperCase()] || ''; }
+    function amountOf(r) { var n = Number(String(r.amount).replace(/[^0-9.]/g, '')); return n > 0 ? n : 0; }
+    function problems(r) {
+      var out = [];
+      if (!r.date) out.push(r.src.issues.indexOf('bad_date') >= 0 ? 'Date not understood (“' + r.src.dateRaw + '”)' : 'No date');
+      if (!amountOf(r)) out.push(r.src.issues.indexOf('two_amounts') >= 0 ? IMPORT_ISSUES.two_amounts : 'No amount');
+      if (!r.src.savings && !rowCat(r)) out.push('No category');
+      return out;
+    }
+
+    // categories
+    var mapBox = h('div', { 'class': 'imp-map' });
+    p.categories.forEach(function (c) {
+      var kind = c.kind;
+      var opts = [[c.suggest, c.exists ? c.suggest : c.suggest + ' (new)']].concat(cats.filter(function (x) { return x.kind === kind && !x.archived && x.name !== c.suggest; }).map(function (x) { return [x.name, x.name]; }));
+      var sel = select(opts, c.suggest);
+      sel.addEventListener('change', function () { map[c.sheet.toUpperCase()] = sel.value; draw(); });
+      mapBox.appendChild(h('div', null, h('div', { 'class': 'title' }, c.sheet), h('div', { 'class': 'hint' }, c.count + ' row' + (c.count === 1 ? '' : 's') + ' · ' + (kind === 'income' ? 'income' : 'expense'))));
+      mapBox.appendChild(sel);
+    });
+
+    // savings
+    var savAcc = null, savName = null;
+    var savBox = null;
+    if (savingsRows.length) {
+      var total = savingsRows.reduce(function (s, r) { return s + amountOf(r); }, 0);
+      savAcc = select([['', 'New account']].concat(p.accounts.map(function (a) { return [a.id, a.name]; })), '');
+      savName = input({ value: 'Pocket', maxlength: 60, placeholder: 'Account name' });
+      savAcc.addEventListener('change', function () { savName.classList.toggle('hidden', !!savAcc.value); });
+      savBox = h('div', { 'class': 'imp-sec' }, h('h3', null, 'Savings'),
+        h('p', { 'class': 'hint' }, savingsRows.length + ' row' + (savingsRows.length === 1 ? '' : 's') + ' (' + money(total) + ') put money aside in savings. They are not counted as spending: they are added to a savings account instead.'),
+        h('div', { 'class': 'form-grid' }, field('Savings account', savAcc), field('Name', savName)));
+    }
+
+    var listBox = h('div', { 'class': 'imp-rows' });
+    var filterBtn = h('button', { 'class': 'chip', type: 'button', 'aria-pressed': 'false', onclick: function () {
+      onlyCheck = !onlyCheck; filterBtn.setAttribute('aria-pressed', String(onlyCheck)); draw();
+    } }, 'Only rows to check');
+
+    function rowEl(r) {
+      var probs = problems(r), warns = r.src.warnings.map(function (w) { return IMPORT_WARNINGS[w]; });
+      var box = h('div', { 'class': 'imp-row' + (r.on ? '' : ' off') });
+      var cb = h('input', { type: 'checkbox', checked: r.on, 'aria-label': 'Include this row' });
+      cb.addEventListener('change', function () { r.on = cb.checked; draw(); });
+      var date = input({ type: 'date', value: r.date, 'aria-label': 'Date' });
+      date.addEventListener('change', function () { r.date = date.value; draw(); });
+      var amt = input({ inputmode: 'numeric', value: r.amount, 'aria-label': 'Amount' });
+      amt.addEventListener('change', function () { r.amount = amt.value.replace(/[^0-9]/g, ''); draw(); });
+      var right;
+      if (r.src.savings) right = h('span', { 'class': 'badge' }, 'Savings');
+      else {
+        var typeSel = select([['expense', 'Money out'], ['income', 'Money in']], r.type, { 'aria-label': 'In or out' });
+        typeSel.addEventListener('change', function () { r.type = typeSel.value; draw(); });
+        var catSel = select(catOptions(r.type, rowCat(r)), rowCat(r), { 'aria-label': 'Category' });
+        catSel.addEventListener('change', function () { r.cat = catSel.value; draw(); });
+        right = h('div', { 'class': 'stack', style: 'gap:4px' }, typeSel, catSel);
+      }
+      box.appendChild(cb);
+      box.appendChild(date);
+      box.appendChild(h('div', { 'class': 'imp-desc' }, h('div', { 'class': 't' }, r.src.merchant || '(no description)'),
+        h('div', { 'class': 'hint' }, (r.src.sheetCategory || 'no category') + ' · sheet line ' + r.src.line)));
+      box.appendChild(amt);
+      box.appendChild(right);
+      if (r.src.already) box.appendChild(h('div', { 'class': 'imp-msg' }, 'Already imported. It will be skipped.'));
+      else if (r.on && probs.length) box.appendChild(h('div', { 'class': 'imp-msg bad' }, probs.join(' · ') + '. Fix it or untick the row.'));
+      else if (r.on && warns.length) box.appendChild(h('div', { 'class': 'imp-msg warn' }, warns.join(' · ')));
+      else if (r.on && r.src.maybeDup) box.appendChild(h('div', { 'class': 'imp-msg warn' }, 'Something with the same date and amount is already in the app.'));
+      return box;
+    }
+    function draw() {
+      clear(listBox);
+      var nOn = 0, nBad = 0, nCheck = 0;
+      rows.forEach(function (r) {
+        var bad = r.on && !r.src.already && problems(r).length;
+        var check = bad || (r.on && !r.src.already && (r.src.warnings.length || r.src.maybeDup));
+        if (r.on && !r.src.already) nOn++;
+        if (bad) nBad++;
+        if (check) nCheck++;
+        if (!onlyCheck || check) listBox.appendChild(rowEl(r));
+      });
+      if (!listBox.firstChild) listBox.appendChild(empty('Nothing to check.'));
+      var already = rows.filter(function (r) { return r.src.already; }).length;
+      summary.textContent = rows.length + ' rows found · ' + nOn + ' to import' + (nBad ? ' · ' + nBad + ' need fixing' : '') +
+        (nCheck - nBad > 0 ? ' · ' + (nCheck - nBad) + ' to double-check' : '') + (already ? ' · ' + already + ' already imported' : '');
+      saveBtn.textContent = nOn ? 'Import ' + nOn + ' row' + (nOn === 1 ? '' : 's') : 'Import';
+      saveBtn.disabled = !nOn || nBad > 0;
+    }
+    function save() {
+      err.textContent = '';
+      var chosen = rows.filter(function (r) { return r.on && !r.src.already; });
+      if (chosen.some(function (r) { return problems(r).length; })) { err.textContent = 'Fix or untick the rows marked in red first.'; return; }
+      var used = {};
+      var out = chosen.map(function (r) {
+        var cat = r.src.savings ? '' : rowCat(r);
+        if (cat) used[cat] = r.type;
+        return { ref: r.src.ref, date: r.date, type: r.type, amount: amountOf(r), merchant: r.src.merchant, category: cat, savings: r.src.savings };
+      });
+      var have = {};
+      cats.forEach(function (c) { have[c.name] = true; });
+      var newCategories = Object.keys(used).filter(function (n) { return !have[n]; }).map(function (n) { return { name: n, kind: used[n] }; });
+      var savings = savAcc ? (savAcc.value ? { accountId: savAcc.value } : { newName: savName.value }) : {};
+      busy(saveBtn, call('importSave', { rows: out, newCategories: newCategories, savings: savings })).then(function (res) {
+        m.close();
+        toast('Imported ' + res.imported + ' past record' + (res.imported === 1 ? '' : 's') + (res.savings ? ' and ' + res.savings + ' savings' : '') + (res.skipped ? ' (' + res.skipped + ' skipped)' : ''));
+        refreshAll();
+      }).catch(function (x) { err.textContent = x.message; });
+    }
+
+    var m = openModal('Check and import', h('div', { 'class': 'stack' },
+      h('p', { 'class': 'muted small' }, 'These rows will be saved as past records with no account: they count in monthly totals, categories and budgets, but do not change any account balance.'),
+      p.categories.length ? h('div', { 'class': 'imp-sec' }, h('h3', null, 'Categories'),
+        h('p', { 'class': 'hint' }, 'Each category from your sheet becomes this category in the app.'), mapBox) : null,
+      savBox,
+      h('div', { 'class': 'imp-sec' }, h('div', { 'class': 'row', style: 'justify-content:space-between' }, h('h3', null, 'Rows'), filterBtn), summary, listBox),
+      err,
+      h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), saveBtn)), { cls: 'wide' });
+    draw();
+  }
   function categoriesCard() {
     var c = card('Categories', null, 'span-6');
     var list = h('div', { 'class': 'list', style: 'max-height:340px;overflow:auto' });
@@ -2364,7 +2526,9 @@
         h('div', { 'class': 'more-list' },
           row('Preferences', st.currency + ' · ' + ({ system: 'Auto', light: 'Light', dark: 'Dark' }[st.theme] || 'Auto'), 'gear', 'Preferences'),
           row('Security & PIN', '', 'lock', 'Security'),
-          row('Export CSV', '', 'download', 'Export CSV'))));
+          row('Export CSV', '', 'download', 'Export CSV'),
+          h('button', { 'class': 'more-row', type: 'button', onclick: openImport },
+            icon('download'), h('span', { 'class': 'mr-title' }, 'Import from Google Sheet'), h('span', { 'class': 'mr-chev', 'aria-hidden': 'true' }, '›')))));
       el.appendChild(page);
     });
   }
