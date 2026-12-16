@@ -146,13 +146,15 @@
       case 'plan': return { key: 'planList', method: 'planList', args: {} };
       case 'recurring': return { key: 'recList', method: 'recList', args: {} };
       case 'invest': return { key: 'invSummary', method: 'invSummary', args: {} };
-      default: return null; // accounts uses bootstrap, which always comes back
+      case 'accounts': case 'account': return { key: 'accSummary', method: 'accSummary', args: {} };
+      default: return null;
     }
   }
   var TX_ALL = { q: '', from: '', to: '', category: '', account: '', type: '', min: '', max: '' };
   var LOADERS = {
     bootstrap: function () { return call('bootstrap'); },
     planList: function () { return call('planList'); },
+    accSummary: function () { return call('accSummary'); },
     recList: function () { return call('recList'); },
     invSummary: function () { return call('invSummary'); },
     settings: function () { return Promise.all([call('emailStatus'), call('ruleList')]); },
@@ -201,7 +203,7 @@
     var jobs = [
       [cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }],
       [cacheKey('txList', TX_ALL), function () { return call('txList', { filters: TX_ALL }); }],
-      ['planList', LOADERS.planList], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
+      ['planList', LOADERS.planList], ['accSummary', LOADERS.accSummary], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
     ];
     jobs.forEach(function (j) {
       var c = Cache.data[j[0]];
@@ -296,7 +298,8 @@
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
     filter: 'M4 6h16M7 12h10M10 18h4',
     close: 'M6 6l12 12M18 6L6 18',
-    lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4'
+    lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+    pulse: 'M3 12h4l3-7 4 14 3-7h4'
   };
   function icon(name) {
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -526,6 +529,7 @@
     dashboard: { title: 'Home', render: renderDashboard },
     transactions: { title: 'Activity', render: renderTransactions },
     accounts: { title: 'Accounts', render: renderAccounts },
+    account: { title: 'Account', render: renderAccountDetail },
     plan: { title: 'Budgets & goals', render: renderPlan },
     recurring: { title: 'Recurring', render: renderRecurring },
     invest: { title: 'Investments', render: renderInvest },
@@ -537,6 +541,14 @@
     ['plan', 'Budgets & goals', 'target'], ['recurring', 'Recurring', 'repeat'], ['invest', 'Investments', 'chart'],
     ['review', 'Review queue', 'inbox'], ['settings', 'Settings', 'gear']];
   var MORE = ['plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
+  // Email import is switched off in the app for now (server code stays). Set to true to bring back
+  // the Review queue, its banner and the Email import settings card.
+  var EMAIL_IMPORT = false;
+  if (!EMAIL_IMPORT) {
+    NAV = NAV.filter(function (n) { return n[0] !== 'review'; });
+    MORE = MORE.filter(function (v) { return v !== 'review'; });
+    delete VIEWS.review;
+  }
 
   /**
    * Open the app with an existing session. If this device has saved data for the last profile,
@@ -605,7 +617,7 @@
     var bottom = h('nav', { 'class': 'bottomnav', 'aria-label': 'Main' },
       bn('dashboard', 'Home', 'home'), bn('transactions', 'Activity', 'list'),
       h('button', { 'class': 'fab', type: 'button', 'aria-label': 'Add transaction', onclick: function () { openTxForm(); } }, icon('plus')),
-      bn('accounts', 'Accounts', 'wallet'), bn('more', 'More', 'more'));
+      bn('accounts', 'Accounts', 'wallet'), bn('more', 'More', 'more'), h('span', { 'class': 'nav-ind off', 'aria-hidden': 'true' }));
     root.appendChild(h('div', { 'class': 'app' }, side, main));
     root.appendChild(bottom);
     updateBadges();
@@ -626,9 +638,16 @@
     Charts.hideTip();
     document.querySelectorAll('[data-view]').forEach(function (b) {
       var v = b.getAttribute('data-view');
-      var cur = v === view || (v === 'more' && MORE.indexOf(view) >= 0 && !b.closest('.sidebar'));
+      var cur = v === view || (v === 'accounts' && view === 'account') || (v === 'more' && MORE.indexOf(view) >= 0 && !b.closest('.sidebar'));
       if (cur) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    var NAV_POS = { dashboard: 0, transactions: 1, accounts: 3, account: 3, more: 4 };
+    var pos = NAV_POS[view] != null ? NAV_POS[view] : (MORE.indexOf(view) >= 0 ? 4 : -1);
+    var ind = $('.bottomnav .nav-ind');
+    if (ind) {
+      if (pos >= 0) ind.parentNode.style.setProperty('--nav-i', String(pos));
+      ind.classList.toggle('off', pos < 0);
+    }
     $('#view-title').textContent = view === 'dashboard' ? 'Hi, ' + S.boot.profile.name : VIEWS[view].title;
     var el = clear($('#view'));
     el.appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
@@ -747,7 +766,7 @@
       el.appendChild(top);
 
       var alerts = h('div', { 'class': 'stack', style: 'margin-bottom:16px' });
-      if (d.reviewPending) alerts.appendChild(banner('✉ ' + d.reviewPending + ' imported item' + (d.reviewPending === 1 ? '' : 's') + ' waiting for review',
+      if (EMAIL_IMPORT && d.reviewPending) alerts.appendChild(banner('✉ ' + d.reviewPending + ' imported item' + (d.reviewPending === 1 ? '' : 's') + ' waiting for review',
         h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { go('review'); } }, 'Review')));
       d.reminders.forEach(function (r) { alerts.appendChild(reminderBanner(r)); });
       d.budgets.filter(function (b) { return b.level !== 'ok'; }).forEach(function (b) {
@@ -1237,36 +1256,181 @@
   }
 
   // ---------- accounts ----------
+  var ACC_GROUPS = [
+    { key: 'bank', name: 'Banks', types: ['bank'], color: '#60a5fa' },
+    { key: 'wallet', name: 'E-wallets & cash', types: ['ewallet', 'cash'], color: '#bfd3ff' },
+    { key: 'invest', name: 'Investments', types: ['brokerage'], color: '#f59e0b' }
+  ];
+  var NW_RANGES = [[30, '1M'], [90, '3M'], [180, '6M'], [365, '1Y']];
+  function moneyShort(n) {
+    var st = settings();
+    try {
+      return new Intl.NumberFormat(st.locale, { style: 'currency', currency: st.currency, notation: 'compact', maximumFractionDigits: 1 }).format(n);
+    } catch (e) { return money(n); }
+  }
+  function signedShort(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + moneyShort(Math.abs(n)); }
+  /** SVG path through the values, scaled to w x h with a little padding. */
+  function linePath(values, w, hgt, pad) {
+    var min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+    if (max === min) { max += 1; min -= 1; }
+    var step = values.length > 1 ? w / (values.length - 1) : 0;
+    return values.map(function (v, i) {
+      var x = values.length > 1 ? i * step : w / 2;
+      var y = pad + (hgt - 2 * pad) * (1 - (v - min) / (max - min));
+      return (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }).join(' ');
+  }
+  function lineChart(values, opts) {
+    var W = 300, H = opts.height || 56;
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'class': 'line-chart ' + (opts.cls || ''), role: 'img', 'aria-label': opts.label });
+    s.style.height = H + 'px';
+    var d = linePath(values, W, H, 4);
+    if (opts.area) s.appendChild(svg('path', { d: d + ' L' + W + ' ' + H + ' L0 ' + H + ' Z', 'class': 'lc-area' }));
+    s.appendChild(svg('path', { d: d, 'class': 'lc-line', 'vector-effect': 'non-scaling-stroke' }));
+    return s;
+  }
+  function accGroup(a) {
+    for (var i = 0; i < ACC_GROUPS.length; i++) if (ACC_GROUPS[i].types.indexOf(a.type) >= 0) return ACC_GROUPS[i];
+    return ACC_GROUPS[0];
+  }
+  function accAvatar(a) {
+    var cls = a.type === 'brokerage' ? 'inv' : a.type === 'bank' ? 'bank' : a.type === 'cash' ? 'cash' : '';
+    return h('span', { 'class': 'acc-ava ' + cls, 'aria-hidden': 'true' }, a.type === 'cash' ? 'Rp' : initials(a.name));
+  }
+  function openAccount(id) { S.accountId = id; go('account'); }
+  function accMeta(a) {
+    if (a.invest) return 'Cash ' + moneyShort(a.balance) + ' · ' + a.invest.stocks + ' stock' + (a.invest.stocks === 1 ? '' : 's');
+    var n = a.monthCount;
+    return acctTypeLabel(a.type) + (n ? ' · ' + n + ' this month' : '');
+  }
+  function accDelta(a) {
+    if (a.invest && a.invest.unrealizedPct != null) {
+      var p = a.invest.unrealizedPct;
+      return h('span', { 'class': 'acc-delta ' + (p > 0 ? 'up' : p < 0 ? 'down' : '') }, (p > 0 ? '+' : '') + plain(p, 1) + '% P/L');
+    }
+    var c = a.monthChange;
+    return h('span', { 'class': 'acc-delta ' + (c > 0 ? 'up' : c < 0 ? 'down' : '') }, c ? signedShort(c) : 'No change');
+  }
+  function accRow(a) {
+    return h('button', { 'class': 'acc-row', type: 'button', onclick: function () { openAccount(a.id); } },
+      accAvatar(a),
+      h('span', { 'class': 'acc-main' }, h('span', { 'class': 'acc-name' }, a.name), h('span', { 'class': 'acc-meta' }, accMeta(a))),
+      h('span', { 'class': 'acc-right' }, h('span', { 'class': 'acc-bal' }, money(a.total)), accDelta(a)));
+  }
+
   function renderAccounts(el, alive) {
-    return withCache('bootstrap', LOADERS.bootstrap, el, alive, function (b) {
-      S.boot = b;
+    return withCache('accSummary', LOADERS.accSummary, el, alive, function (d) {
       clear(el);
-      var active = accounts(), archived = accounts(true).filter(function (a) { return a.archived; });
-      var total = active.reduce(function (s, a) { return s + a.balance; }, 0);
-      el.appendChild(h('div', { 'class': 'spread', style: 'margin-bottom:14px' },
-        h('div', null, h('div', { 'class': 'muted small' }, 'Total across active accounts'), h('div', { style: 'font-size:24px;font-weight:650', 'class': 'num' }, money(total))),
-        h('button', { 'class': 'btn btn-primary', type: 'button', onclick: function () { openAccountForm(); } }, '+ Add account')));
-      var grid = h('div', { 'class': 'grid' });
-      active.forEach(function (a) { grid.appendChild(accountCard(a)); });
-      if (!active.length) grid.appendChild(h('div', { 'class': 'span-12' }, empty('No accounts yet.')));
-      el.appendChild(grid);
-      el.appendChild(h('p', { 'class': 'hint', style: 'margin-top:14px' }, 'Balance = opening balance + income − expenses ± transfers (and trades/dividends for brokerage accounts). To correct a balance, add an Adjustment transaction.'));
-      if (archived.length) {
-        var det = h('details', { style: 'margin-top:20px' }, h('summary', { 'class': 'muted' }, 'Archived accounts (' + archived.length + ')'));
-        var g2 = h('div', { 'class': 'grid', style: 'margin-top:12px' });
-        archived.forEach(function (a) { g2.appendChild(accountCard(a)); });
-        det.appendChild(g2);
-        el.appendChild(det);
+      var active = d.accounts.filter(function (a) { return !a.archived; });
+      var archived = d.accounts.filter(function (a) { return a.archived; });
+      var page = h('div', { 'class': 'acc-b' });
+      var range = S.nwRange || 30;
+
+      // Net worth card
+      var hero = h('div', { 'class': 'hero nw' });
+      var series = d.netWorth.slice(-range);
+      var change = d.total - series[0];
+      var label = NW_RANGES.filter(function (r) { return r[0] === range; })[0][1];
+      hero.appendChild(h('div', { 'class': 'h-top' },
+        h('span', { 'class': 'h-label' }, 'Net worth' + (active.some(function (a) { return a.invest; }) ? ' · incl. investments' : '')),
+        h('span', { 'class': 'nw-chip' }, (change >= 0 ? '▲ ' : '▼ ') + signedShort(change) + ' · ' + label)));
+      hero.appendChild(h('div', { 'class': 'h-value' }, money(d.total)));
+      hero.appendChild(lineChart(series, { cls: 'on-navy', height: 52, label: 'Net worth over ' + label + ': from ' + money(series[0]) + ' to ' + money(d.total) }));
+      var seg = h('div', { 'class': 'nw-range', role: 'group', 'aria-label': 'Period' });
+      NW_RANGES.forEach(function (r) {
+        seg.appendChild(h('button', { type: 'button', 'aria-pressed': r[0] === range ? 'true' : 'false',
+          onclick: function () { S.nwRange = r[0]; renderAccounts(el, alive); } }, r[1]));
+      });
+      hero.appendChild(seg);
+      var gTotals = ACC_GROUPS.map(function (g) {
+        return { g: g, total: active.filter(function (a) { return accGroup(a) === g; }).reduce(function (s, a) { return s + a.total; }, 0),
+          items: active.filter(function (a) { return accGroup(a) === g; }) };
+      }).filter(function (x) { return x.items.length; });
+      var pos = gTotals.reduce(function (s, x) { return s + Math.max(0, x.total); }, 0);
+      if (pos > 0 && gTotals.length > 1) {
+        var bar = h('div', { 'class': 'stackbar', 'aria-hidden': 'true' });
+        var legend = h('div', { 'class': 'nw-legend' });
+        gTotals.forEach(function (x) {
+          var pct = Math.max(0, x.total) / pos * 100;
+          if (pct > 0) bar.appendChild(h('span', { style: 'width:' + pct.toFixed(2) + '%;background:' + x.g.color }));
+          legend.appendChild(h('span', null, h('i', { style: 'background:' + x.g.color }), x.g.name.split(' ')[0] + ' ' + Math.round(pct) + '%'));
+        });
+        hero.appendChild(bar);
+        hero.appendChild(legend);
       }
+      page.appendChild(hero);
+
+      page.appendChild(h('div', { 'class': 'sect-head' }, h('h2', null, 'Your accounts'),
+        h('button', { 'class': 'link-btn', type: 'button', onclick: function () { openAccountForm(); } }, '+ Add account')));
+      if (!active.length) page.appendChild(empty('No accounts yet. Add your bank, e-wallet or cash.'));
+      S.accOpen = S.accOpen || {};
+      gTotals.forEach(function (x) {
+        var open = S.accOpen[x.g.key] !== false;
+        var list = h('div', { 'class': 'acc-list' });
+        x.items.forEach(function (a) { list.appendChild(accRow(a)); });
+        var head = h('button', { 'class': 'acc-ghead', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: function () {
+          var now = head.getAttribute('aria-expanded') !== 'true';
+          head.setAttribute('aria-expanded', now ? 'true' : 'false');
+          S.accOpen[x.g.key] = now;
+          wrap.classList.toggle('closed', !now);
+        } }, h('span', null, h('span', { 'class': 'chev', 'aria-hidden': 'true' }, '›'), x.g.name, h('span', { 'class': 'acc-count' }, String(x.items.length))),
+          h('span', { 'class': 'num' }, money(x.total)));
+        var wrap = h('div', { 'class': 'acc-wrap' + (open ? '' : ' closed') }, h('div', null, list));
+        page.appendChild(h('section', { 'class': 'acc-group' }, head, wrap));
+      });
+      if (archived.length) {
+        var det = h('details', { 'class': 'acc-archived' }, h('summary', null, 'Archived accounts (' + archived.length + ')'));
+        var al = h('div', { 'class': 'acc-list' });
+        archived.forEach(function (a) { al.appendChild(accRow(a)); });
+        det.appendChild(al);
+        page.appendChild(det);
+      }
+      page.appendChild(h('p', { 'class': 'hint' }, 'Net worth counts stocks at cost in the history line and at today\'s prices for today. To correct a balance, open the account and tap Fix balance.'));
+      el.appendChild(page);
     });
   }
-  function accountCard(a) {
-    return h('div', { 'class': 'card span-4' },
-      h('div', { 'class': 'spread' }, h('div', null, h('div', { 'class': 'title', style: 'font-weight:600' }, a.name), h('span', { 'class': 'badge' }, acctTypeLabel(a.type))),
-        h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { openAccountForm(a); } }, 'Edit')),
-      h('div', { 'class': 'num', style: 'font-size:22px;font-weight:650;margin-top:10px' }, money(a.balance)),
-      h('div', { 'class': 'row', style: 'margin-top:8px' },
-        h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function () { S.filters = { account: a.id }; go('transactions'); } }, 'View transactions')));
+
+  function renderAccountDetail(el, alive) {
+    return withCache('accSummary', LOADERS.accSummary, el, alive, function (d) {
+      clear(el);
+      var a = d.accounts.filter(function (x) { return x.id === S.accountId; })[0];
+      if (!a) { go('accounts'); return; }
+      $('#view-title').textContent = a.name;
+      var page = h('div', { 'class': 'acc-b' });
+      page.appendChild(h('div', { 'class': 'acc-top' },
+        h('button', { 'class': 'icon-btn round', type: 'button', 'aria-label': 'Back to accounts', onclick: function () { go('accounts'); } }, h('span', { 'aria-hidden': 'true', 'class': 'back' }, '‹')),
+        h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { openAccountForm(a); } }, 'Edit')));
+
+      var card = h('div', { 'class': 'acc-card ' + (a.type === 'brokerage' ? 'inv' : '') },
+        h('div', { 'class': 'c-top' }, h('span', { 'class': 'c-name' }, a.name), h('span', { 'class': 'c-badge' }, acctTypeLabel(a.type) + (a.archived ? ' · Archived' : ''))),
+        h('div', { 'class': 'c-body' },
+          h('span', { 'class': 'c-label' }, a.invest ? 'Cash + stocks' : 'Current balance'),
+          h('span', { 'class': 'c-value' }, money(a.total)),
+          h('span', { 'class': 'c-foot' }, a.invest
+            ? 'Cash ' + money(a.balance) + ' · Stocks ' + money(a.invest.value) + (a.invest.missingPrices ? ' (some at cost)' : '')
+            : 'Opened ' + fmtDate(a.opening_date) + ' with ' + money(a.opening_balance))));
+      page.appendChild(card);
+
+      var act = function (label, ic, fn) { return h('button', { 'class': 'qa-tile', type: 'button', onclick: fn }, h('span', { 'class': 'qa-ico' }, icon(ic)), label); };
+      page.appendChild(h('div', { 'class': 'qa-tiles three' },
+        act('Transfer', 'swap', function () { openTxForm({ type: 'transfer', account_id: a.id }); }),
+        act('Add here', 'plus', function () { openTxForm({ type: 'expense', account_id: a.id }); }),
+        act('Fix balance', 'pulse', function () { openTxForm({ type: 'adjustment', account_id: a.id }); })));
+
+      var hist = a.history || [];
+      var c30 = hist.length ? a.balance - hist[0] : 0;
+      page.appendChild(h('div', { 'class': 'wcard' },
+        h('div', { 'class': 'sect-head' }, h('h2', null, 'Last 30 days'), h('span', { 'class': 'muted small' }, 'Net ' + signed(c30))),
+        hist.length > 1 ? lineChart(hist, { area: true, height: 64, label: 'Balance over the last 30 days: from ' + money(hist[0]) + ' to ' + money(a.balance) }) : null,
+        h('div', { 'class': 'acc-flows' },
+          h('div', null, h('span', null, 'Money in this month'), h('span', { 'class': 'in' }, '+' + money(a.monthIn))),
+          h('div', null, h('span', null, 'Money out this month'), h('span', null, '−' + money(a.monthOut))))));
+
+      page.appendChild(h('div', { 'class': 'sect-head' }, h('h2', null, 'Recent in ' + a.name),
+        h('button', { 'class': 'link-btn', type: 'button', onclick: function () { S.filters = Object.assign({}, TX_ALL, { account: a.id }); go('transactions'); } }, 'See all ›')));
+      page.appendChild(a.recent.length ? txItems(a.recent) : empty('Nothing in this account yet.'));
+      el.appendChild(page);
+    });
   }
   function openAccountForm(a) {
     a = a || {};
@@ -1723,7 +1887,7 @@
       var grid = h('div', { 'class': 'grid' });
       grid.appendChild(prefsCard());
       grid.appendChild(securityCard());
-      grid.appendChild(emailCard(st));
+      if (EMAIL_IMPORT) grid.appendChild(emailCard(st));
       grid.appendChild(exportCard());
       grid.appendChild(categoriesCard());
       grid.appendChild(rulesCard(rules));
