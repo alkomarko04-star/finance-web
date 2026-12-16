@@ -1134,7 +1134,7 @@
       var kind = state.type === 'income' ? 'income' : 'expense';
       var cur = category.value || t.category;
       clear(category);
-      category.appendChild(h('option', { value: '' }, 'Uncategorized'));
+      category.appendChild(h('option', { value: '' }, 'Choose a category'));
       S.boot.categories.filter(function (c) { return c.kind === kind && (!c.archived || c.name === cur); }).forEach(function (c) {
         category.appendChild(h('option', { value: c.name, selected: c.name === cur }, c.name));
       });
@@ -1201,6 +1201,7 @@
     }
     function save(force) {
       err.textContent = '';
+      if ((state.type === 'expense' || state.type === 'income') && !category.value) { err.textContent = 'Choose a category.'; category.focus(); return; }
       busy(saveBtn, call('txSave', { tx: payload(), force: force, reviewId: opts.reviewId })).then(function (res) {
         if (!res.saved && res.duplicates) { showDups(res.duplicates, true); return; }
         m.close();
@@ -1344,6 +1345,7 @@
     function save(force) {
       err.textContent = '';
       if (!st.digits) { err.textContent = 'Enter an amount.'; return; }
+      if (st.type !== 'transfer' && !st.category) { err.textContent = 'Pick a category.'; return; }
       busy(saveBtn, call('txSave', { tx: payload(), force: force })).then(function (res) {
         if (!res.saved && res.duplicates) { showDups(res.duplicates); return; }
         m.close();
@@ -1862,7 +1864,7 @@
       fCat.classList.toggle('hidden', state.type === 'transfer');
       var kind = state.type === 'income' ? 'income' : 'expense';
       var cur = category.value || r.category;
-      clear(category).appendChild(h('option', { value: '' }, 'Uncategorized'));
+      clear(category).appendChild(h('option', { value: '' }, 'Choose a category'));
       S.boot.categories.filter(function (c) { return c.kind === kind && (!c.archived || c.name === cur); }).forEach(function (c) { category.appendChild(h('option', { value: c.name, selected: c.name === cur }, c.name)); });
     }
     var err = errBox();
