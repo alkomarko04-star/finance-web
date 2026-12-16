@@ -1364,8 +1364,7 @@
       }
       page.appendChild(hero);
 
-      page.appendChild(h('div', { 'class': 'sect-head' }, h('h2', null, 'Your accounts'),
-        h('button', { 'class': 'link-btn', type: 'button', onclick: function () { openAccountForm(); } }, '+ Add account')));
+      page.appendChild(h('div', { 'class': 'sect-head' }, h('h2', null, 'Your accounts')));
       if (!active.length) page.appendChild(empty('No accounts yet. Add your bank, e-wallet or cash.'));
       S.accOpen = S.accOpen || {};
       gTotals.forEach(function (x) {
@@ -1382,6 +1381,9 @@
         var wrap = h('div', { 'class': 'acc-wrap' + (open ? '' : ' closed') }, h('div', null, list));
         page.appendChild(h('section', { 'class': 'acc-group' }, head, wrap));
       });
+      page.appendChild(h('button', { 'class': 'acc-add', type: 'button', onclick: function () { openAccountForm(); } },
+        h('span', { 'class': 'acc-add-ico', 'aria-hidden': 'true' }, icon('plus')),
+        h('span', { 'class': 'acc-main' }, h('span', { 'class': 'acc-name' }, 'Add account'), h('span', { 'class': 'acc-meta' }, 'Bank, e-wallet, cash or brokerage'))));
       if (archived.length) {
         var det = h('details', { 'class': 'acc-archived' }, h('summary', null, 'Archived accounts (' + archived.length + ')'));
         var al = h('div', { 'class': 'acc-list' });
@@ -1442,17 +1444,16 @@
     var type = select([['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['brokerage', 'Brokerage']], a.type || 'bank');
     var opening = input({ inputmode: 'decimal', value: a.opening_balance != null ? String(a.opening_balance) : '0' });
     var openingDate = input({ type: 'date', value: a.opening_date || S.boot.today });
-    var sort = input({ type: 'number', step: 1, value: a.sort != null ? String(a.sort) : '0' });
     var archived = h('input', { type: 'checkbox', checked: !!a.archived });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(a.id ? 'Edit account' : 'Add account', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('accSave', { account: { id: a.id, name: name.value, type: type.value, opening_balance: opening.value, opening_date: openingDate.value, sort: sort.value, archived: archived.checked } }))
+      busy(btn, call('accSave', { account: { id: a.id, name: name.value, type: type.value, opening_balance: opening.value, opening_date: openingDate.value, archived: archived.checked } }))
         .then(function () { m.close(); toast('Account saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Name', name), field('Type', type), field('Opening balance', opening), field('Opening date', openingDate),
-        field('Display order', sort), a.id ? h('label', { 'class': 'check' }, archived, 'Archived (hidden from forms, history kept)') : null),
+        a.id ? h('label', { 'class': 'check' }, archived, 'Archived (hidden from forms, history kept)') : null),
       err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
 
@@ -1894,7 +1895,6 @@
       if (EMAIL_IMPORT) grid.appendChild(emailCard(st));
       grid.appendChild(exportCard());
       grid.appendChild(categoriesCard());
-      grid.appendChild(rulesCard(rules));
       grid.appendChild(h('div', { 'class': 'card span-12' }, h('h2', null, 'Privacy'),
         h('p', { 'class': 'muted small', style: 'margin-top:8px' }, 'Your data is stored in a Google Sheet that only this profile reads through the app. The PIN separates the two profiles inside the app, but the Google account that owns the app can open both spreadsheets directly.')));
       el.appendChild(grid);
@@ -2080,7 +2080,7 @@
         tile('Budgets & goals', b.count ? (b.over ? b.over + ' over · ' : '') + moneyShort(b.left) + ' left this month' : 'Set a monthly limit', 'target', 'blue', b.over ? 'bad' : 'blue', function () { go('plan'); }),
         tile('Recurring', r.count ? r.count + ' active · ' + moneyShort(r.monthly) + ' / month' : 'Bills and salary', 'repeat', 'amber', 'amber', function () { go('recurring'); }),
         tile('Investments', inv.has && inv.pct != null ? (inv.pct > 0 ? '+' : '') + plain(inv.pct, 1) + '% unrealized' : 'Stocks and dividends', 'chart', 'green', inv.pct > 0 ? 'good' : inv.pct < 0 ? 'bad' : '', function () { go('invest'); }),
-        tile('Categories', d.categories + ' · ' + d.rules + ' learned shop' + (d.rules === 1 ? '' : 's'), 'grid', 'navy', '', function () { S.settingsFocus = 'Categories'; go('settings'); })));
+        tile('Categories', d.categories + ' categor' + (d.categories === 1 ? 'y' : 'ies'), 'grid', 'navy', '', function () { S.settingsFocus = 'Categories'; go('settings'); })));
 
       var row = function (title, value, ic, focus) {
         return h('button', { 'class': 'more-row', type: 'button', onclick: function () { S.settingsFocus = focus; go('settings'); } },

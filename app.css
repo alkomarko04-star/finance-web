@@ -366,6 +366,12 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); }
 .acc-bal { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .acc-delta { font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .acc-delta.up { color: var(--good-text); } .acc-delta.down { color: var(--critical-text); }
+.acc-add { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; padding: 12px 14px; border: 1.5px dashed var(--ice-2); border-radius: 20px; background: var(--ice); color: var(--ink); text-align: left; cursor: pointer; font-family: inherit; transition: background .15s, transform .15s, border-color .15s; }
+.acc-add:hover { border-color: var(--accent); }
+.acc-add:active { transform: scale(.98); }
+.acc-add .acc-name { color: var(--accent-text); font-weight: 700; }
+.acc-add-ico { width: 44px; height: 44px; flex: none; border-radius: 14px; background: var(--accent); color: #ffffff; display: flex; align-items: center; justify-content: center; }
+.acc-add-ico svg { width: 22px; height: 22px; }
 .acc-archived summary { cursor: pointer; color: var(--ink-2); font-size: 14px; padding: 6px; }
 .acc-top { display: flex; justify-content: space-between; align-items: center; }
 .icon-btn.round { width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
