@@ -474,6 +474,10 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); }
 .bio-form { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
 .bio-form .error { grid-column: 1 / -1; }
 .chip-on { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #047857; font-weight: 700; font-size: 12px; }
+.qa-fee { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 6px 14px; margin-top: -4px; font-size: 13px; font-weight: 600; color: var(--on-navy-2); }
+.qa-fee input { background: none; border: 0; outline: 0; color: var(--on-navy); font: inherit; font-size: 15px; width: 110px; text-align: right; }
+.qa-fee input::placeholder { color: var(--on-navy-2); font-weight: 500; }
+.qa-fee:focus-within { border-color: rgba(255,255,255,.5); }
 /* Motion */
 button, a { -webkit-tap-highlight-color: transparent; }
 :focus:not(:focus-visible) { outline: none; }

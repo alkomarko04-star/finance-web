@@ -1127,6 +1127,10 @@
     var accBal = h('span', { 'class': 'hint acc-bal-hint' });
     var fAccount = h('label', { 'class': 'field' }, accLabel, account, accBal);
     var fTo = field('To account', toAccount);
+    var fee = input({ inputmode: 'numeric', autocomplete: 'off', placeholder: 'Optional, e.g. 2.500', value: t.fee ? String(t.fee) : '' });
+    var feeTouched = false;
+    fee.addEventListener('input', function () { feeTouched = true; paintBal(); });
+    var fFee = field('Admin fee', fee, h('span', { 'class': 'hint' }, 'Paid by the sending account on top of the amount. The other account gets only the amount.'));
     var fMerchant = field(state.type === 'income' ? 'Payer' : 'Merchant / payee', merchant);
     var fCat = field('Category', category, catHint);
 
@@ -1142,6 +1146,7 @@
     function sync() {
       var tr = state.type === 'transfer', adj = state.type === 'adjustment';
       fTo.classList.toggle('hidden', !tr);
+      fFee.classList.toggle('hidden', !tr);
       fCat.classList.toggle('hidden', tr || adj);
       fMerchant.classList.toggle('hidden', adj);
       accLabel.textContent = tr ? 'From account' : 'Account';
@@ -1150,7 +1155,8 @@
       paintBal();
     }
     function paintBal() {
-      var amt = Number(String(amount.value).replace(/[^0-9]/g, '')) || 0;
+      var toNum = function (x) { return Number(String(x || '').replace(/[^0-9]/g, '')) || 0; };
+      var amt = toNum(amount.value) + (state.type === 'transfer' ? toNum(fee.value) : 0);
       var b = balanceText(account.value, amt, state.type === 'expense' || state.type === 'transfer', editing ? tx : null);
       accBal.textContent = b.text;
       accBal.classList.toggle('short', b.short);
@@ -1181,7 +1187,7 @@
     var notes = opts.notes && opts.notes.length ? h('div', { 'class': 'hint' }, opts.notes.map(function (n) { return h('div', null, '• ' + n); })) : null;
     var form = h('form', { 'class': 'stack', onsubmit: function (e) { e.preventDefault(); save(false); } },
       typeSeg, notes,
-      h('div', { 'class': 'form-grid' }, field('Amount', amount, amtHint), field('Date', date), fAccount, fTo, fMerchant, fCat,
+      h('div', { 'class': 'form-grid' }, field('Amount', amount, amtHint), field('Date', date), fAccount, fTo, fFee, fMerchant, fCat,
         h('div', { 'class': 'full' }, field('Note', note))),
       dupBox, err,
       h('div', { 'class': 'actions' },
@@ -1195,6 +1201,7 @@
       return {
         id: t.id, type: state.type, amount: amount.value, date: date.value, account_id: account.value,
         to_account_id: state.type === 'transfer' ? toAccount.value : '',
+        fee: state.type !== 'transfer' ? undefined : feeTouched || t.fee !== undefined ? fee.value : undefined,
         category: state.type === 'expense' || state.type === 'income' ? category.value : '',
         merchant: state.type === 'adjustment' ? '' : merchant.value, note: note.value, source: opts.source || 'manual'
       };
@@ -1237,9 +1244,13 @@
     var dupBox = h('div');
     var amount = h('input', { 'class': 'qa-amount', inputmode: 'none', autocomplete: 'off', 'aria-label': 'Amount', placeholder: money(0), 'data-autofocus': true });
     var hint = h('div', { 'class': 'qa-hint' });
+    var qaFee = h('input', { inputmode: 'numeric', autocomplete: 'off', placeholder: 'optional', 'aria-label': 'Admin fee', value: t.fee ? money(Number(t.fee)) : '' });
+    qaFee.addEventListener('input', function () { var d = qaFee.value.replace(/\D/g, '').slice(0, 12); qaFee.value = d ? money(Number(d)) : ''; paintQaBal(); });
+    var qaFeeBox = h('label', { 'class': 'qa-fee' }, h('span', null, 'Admin fee'), qaFee);
+    function feeNum() { return st.type === 'transfer' ? Number(qaFee.value.replace(/\D/g, '')) || 0 : 0; }
     var qaBal = h('div', { 'class': 'qa-bal' });
     function paintQaBal() {
-      var b = balanceText(account.value, Number(st.digits) || 0, st.type !== 'income', null);
+      var b = balanceText(account.value, (Number(st.digits) || 0) + feeNum(), st.type !== 'income', null);
       qaBal.textContent = b.text;
       qaBal.classList.toggle('short', b.short);
     }
@@ -1287,9 +1298,10 @@
       var tr = st.type === 'transfer';
       toAccount.classList.toggle('hidden', !tr);
       arrow.classList.toggle('hidden', !tr);
+      qaFeeBox.classList.toggle('hidden', !tr);
       merchant.placeholder = st.type === 'income' ? 'Payer' : tr ? 'Note (optional)' : 'Merchant or payee';
       merchant.setAttribute('aria-label', merchant.placeholder);
-      hint.textContent = tr ? 'Transfers are not counted as spending.' : '';
+      hint.textContent = tr ? 'Transfers are not counted as spending. An admin fee is.' : '';
       saveBtn.textContent = 'Save ' + st.type;
       drawCats();
       paintQaBal();
@@ -1324,13 +1336,14 @@
         h('div', { 'class': 'qa-row' }, account, arrow, toAccount),
         qaBal,
         amount,
+        qaFeeBox,
         h('div', { 'class': 'qa-row' }, date),
         hint),
       h('div', { 'class': 'qa-body' }, cats, merchant, quick, keys, dupBox),
       h('div', { 'class': 'qa-foot' }, err, saveBtn,
         h('button', { 'class': 'link-btn', type: 'button', onclick: function () {
           m.close();
-          openTxForm({ type: st.type, amount: st.digits, date: date.value, account_id: account.value, to_account_id: toAccount.value, category: st.category, merchant: merchant.value }, { full: true, title: 'Add transaction' });
+          openTxForm({ type: st.type, amount: st.digits, fee: feeNum() || undefined, date: date.value, account_id: account.value, to_account_id: toAccount.value, category: st.category, merchant: merchant.value }, { full: true, title: 'Add transaction' });
         } }, 'More options (note, adjustment)')));
     var m = openModal('Add transaction', form, { cls: 'quick', bare: true });
     paintAmount();
@@ -1339,7 +1352,7 @@
     function payload() {
       var tr = st.type === 'transfer';
       return { type: st.type, amount: st.digits, date: date.value, account_id: account.value,
-        to_account_id: tr ? toAccount.value : '', category: tr ? '' : st.category,
+        to_account_id: tr ? toAccount.value : '', fee: tr ? String(feeNum()) : undefined, category: tr ? '' : st.category,
         merchant: tr ? '' : merchant.value, note: tr ? merchant.value : '', source: 'manual' };
     }
     function save(force) {
