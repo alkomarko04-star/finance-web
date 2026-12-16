@@ -1297,10 +1297,6 @@
     for (var i = 0; i < ACC_GROUPS.length; i++) if (ACC_GROUPS[i].types.indexOf(a.type) >= 0) return ACC_GROUPS[i];
     return ACC_GROUPS[0];
   }
-  function accAvatar(a) {
-    var cls = a.type === 'brokerage' ? 'inv' : a.type === 'bank' ? 'bank' : a.type === 'cash' ? 'cash' : '';
-    return h('span', { 'class': 'acc-ava ' + cls, 'aria-hidden': 'true' }, a.type === 'cash' ? 'Rp' : initials(a.name));
-  }
   function openAccount(id) { S.accountId = id; go('account'); }
   function accMeta(a) {
     if (a.invest) return 'Cash ' + moneyShort(a.balance) + ' · ' + a.invest.stocks + ' stock' + (a.invest.stocks === 1 ? '' : 's');
@@ -1408,7 +1404,7 @@
         h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { openAccountForm(a); } }, 'Edit')));
 
       var card = h('div', { 'class': 'acc-card ' + (a.type === 'brokerage' ? 'inv' : '') },
-        h('div', { 'class': 'c-top' }, h('span', { 'class': 'c-name' }, a.name), h('span', { 'class': 'c-badge' }, acctTypeLabel(a.type) + (a.archived ? ' · Archived' : ''))),
+        h('div', { 'class': 'c-top' }, h('span', { 'class': 'c-name' }, accAvatar(a), a.name), h('span', { 'class': 'c-badge' }, acctTypeLabel(a.type) + (a.archived ? ' · Archived' : ''))),
         h('div', { 'class': 'c-body' },
           h('span', { 'class': 'c-label' }, a.invest ? 'Cash + stocks' : 'Current balance'),
           h('span', { 'class': 'c-value' }, money(a.total)),
@@ -1438,22 +1434,123 @@
       el.appendChild(page);
     });
   }
+  // Common Indonesian banks and e-wallets: brand-coloured marks (not official logo files).
+  var BRANDS = {
+    bank: [
+      ['bca', 'BCA', 'BCA', '#0060af', '#ffffff'], ['mandiri', 'Mandiri', 'mandiri', '#003d79', '#ffb700'],
+      ['bri', 'BRI', 'BRI', '#00529c', '#ffffff'], ['bni', 'BNI', 'BNI', '#006885', '#f15a23'],
+      ['bsi', 'BSI', 'BSI', '#00a39d', '#ffffff'], ['cimb', 'CIMB Niaga', 'CIMB', '#7a0019', '#ffffff'],
+      ['permata', 'PermataBank', 'Permata', '#00843d', '#ffffff'], ['danamon', 'Danamon', 'Danamon', '#f37021', '#ffffff'],
+      ['btn', 'BTN', 'BTN', '#0b3b8c', '#ffd200'], ['jago', 'Bank Jago', 'jago', '#ffb300', '#1a1a1a'],
+      ['seabank', 'SeaBank', 'SeaBank', '#ff6a13', '#ffffff'], ['blu', 'blu', 'blu', '#00aeef', '#ffffff'],
+      ['jenius', 'Jenius', 'Jenius', '#00b5e2', '#ffffff']
+    ],
+    ewallet: [
+      ['gopay', 'GoPay', 'gopay', '#00aed6', '#ffffff'], ['ovo', 'OVO', 'OVO', '#4c2a86', '#ffffff'],
+      ['dana', 'DANA', 'DANA', '#118eea', '#ffffff'], ['shopeepay', 'ShopeePay', 'SPay', '#ee4d2d', '#ffffff'],
+      ['linkaja', 'LinkAja', 'LinkAja', '#e82127', '#ffffff']
+    ]
+  };
+  var ACC_EMOJI = ['💵', '💰', '🏦', '👛', '💳', '📈', '🪙', '🐷', '🏠', '🚗', '✈️', '🎓', '🛒', '🎁', '💼', '⭐'];
+  function brandByKey(key) {
+    var all = BRANDS.bank.concat(BRANDS.ewallet);
+    for (var i = 0; i < all.length; i++) if (all[i][0] === key) return all[i];
+    return null;
+  }
+  /** The account's brand: chosen icon, or (for older accounts) a name that matches a known bank or e-wallet. */
+  function accBrand(a) {
+    if (a.icon && a.icon.indexOf('brand:') === 0) return brandByKey(a.icon.slice(6));
+    if (a.icon) return null;
+    var list = BRANDS[a.type] || [];
+    var n = String(a.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (n === b[0] || n === b[1].toLowerCase().replace(/[^a-z0-9]/g, '')) return b;
+    }
+    return null;
+  }
+  function brandMark(b, cls) {
+    var len = b[2].length;
+    return h('span', { 'class': 'brand-mark ' + (cls || '') + (len > 5 ? ' long' : len > 3 ? ' mid' : ''), style: 'background:' + b[3] + ';color:' + b[4], 'aria-hidden': 'true' }, b[2]);
+  }
+  function accAvatar(a) {
+    var b = accBrand(a);
+    if (b) return brandMark(b, 'acc-ava');
+    if (a.icon) return h('span', { 'class': 'acc-ava emoji', 'aria-hidden': 'true' }, a.icon);
+    var cls = a.type === 'brokerage' ? 'inv' : a.type === 'bank' ? 'bank' : a.type === 'cash' ? 'cash' : '';
+    return h('span', { 'class': 'acc-ava ' + cls, 'aria-hidden': 'true' }, a.type === 'cash' ? 'Rp' : initials(a.name));
+  }
+
   function openAccountForm(a) {
     a = a || {};
-    var name = input({ value: a.name || '', maxlength: 60, required: true });
-    var type = select([['bank', 'Bank'], ['ewallet', 'E-wallet'], ['cash', 'Cash'], ['brokerage', 'Brokerage']], a.type || 'bank');
+    var cur = accBrand(a);
+    var st = { type: a.type || 'bank', brand: cur ? cur[0] : (a.id && (a.type === 'bank' || a.type === 'ewallet') ? 'other' : ''), icon: a.icon && a.icon.indexOf('brand:') !== 0 ? a.icon : '' };
+    var name = input({ value: a.name || '', maxlength: 60, placeholder: 'Account name' });
     var opening = input({ inputmode: 'decimal', value: a.opening_balance != null ? String(a.opening_balance) : '0' });
     var openingDate = input({ type: 'date', value: a.opening_date || S.boot.today });
     var archived = h('input', { type: 'checkbox', checked: !!a.archived });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
-    var m = openModal(a.id ? 'Edit account' : 'Add account', h('form', { 'class': 'stack', onsubmit: function (e) {
+
+    var TYPES = [['bank', 'Bank', '🏦'], ['ewallet', 'E-wallet', '📱'], ['cash', 'Cash', '💵'], ['brokerage', 'Brokerage', '📈']];
+    var typeRow = h('div', { 'class': 'acc-types', role: 'radiogroup', 'aria-label': 'Type of account' });
+    var brandBox = h('div', { 'class': 'acc-brand-box' });
+    var nameBox = h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, 'Name'), name);
+    var emojiBox = h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, 'Icon'));
+    var emojiGrid = h('div', { 'class': 'emoji-grid', role: 'radiogroup', 'aria-label': 'Icon' });
+    emojiBox.appendChild(emojiGrid);
+
+    function draw() {
+      clear(typeRow);
+      TYPES.forEach(function (t) {
+        typeRow.appendChild(h('button', { type: 'button', role: 'radio', 'aria-checked': st.type === t[0] ? 'true' : 'false', onclick: function () {
+          if (st.type === t[0]) return;
+          st.type = t[0]; st.brand = ''; draw();
+        } }, h('span', { 'aria-hidden': 'true' }, t[2]), t[1]));
+      });
+      var list = BRANDS[st.type];
+      clear(brandBox);
+      if (list) {
+        var grid = h('div', { 'class': 'brand-grid', role: 'radiogroup', 'aria-label': st.type === 'bank' ? 'Bank' : 'E-wallet' });
+        list.concat([['other', 'Other', '…', 'var(--surface-2)', 'var(--ink-2)']]).forEach(function (b) {
+          grid.appendChild(h('button', { type: 'button', role: 'radio', 'class': 'brand-opt', 'aria-checked': st.brand === b[0] ? 'true' : 'false', onclick: function () {
+            st.brand = b[0];
+            if (b[0] !== 'other') name.value = b[1];
+            else if (brandByKey(name.value.toLowerCase())) name.value = '';
+            draw();
+            if (b[0] === 'other') name.focus();
+          } }, brandMark(b), h('span', null, b[0] === 'other' ? 'Other' : b[1])));
+        });
+        brandBox.appendChild(h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, st.type === 'bank' ? 'Which bank?' : 'Which e-wallet?'), grid));
+      }
+      var manual = !list || st.brand === 'other';
+      nameBox.classList.toggle('hidden', !manual);
+      name.placeholder = st.type === 'bank' ? 'Bank name' : st.type === 'ewallet' ? 'E-wallet name' : st.type === 'cash' ? 'e.g. Wallet, Home cash' : 'e.g. Stockbit, Ajaib';
+      emojiBox.classList.toggle('hidden', !manual);
+      clear(emojiGrid);
+      [''].concat(ACC_EMOJI).forEach(function (e) {
+        emojiGrid.appendChild(h('button', { type: 'button', role: 'radio', 'aria-checked': st.icon === e ? 'true' : 'false', 'aria-label': e || 'No icon (initials)',
+          onclick: function () { st.icon = e; draw(); } }, e || 'Aa'));
+      });
+    }
+    draw();
+
+    var m = openModal(a.id ? 'Edit account' : 'Add account', h('form', { 'class': 'stack acc-form', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('accSave', { account: { id: a.id, name: name.value, type: type.value, opening_balance: opening.value, opening_date: openingDate.value, archived: archived.checked } }))
+      err.textContent = '';
+      var list = BRANDS[st.type];
+      if (list && !st.brand) { err.textContent = st.type === 'bank' ? 'Choose a bank, or Other.' : 'Choose an e-wallet, or Other.'; return; }
+      var brand = list && st.brand !== 'other' ? brandByKey(st.brand) : null;
+      var nm = brand ? brand[1] : name.value.trim();
+      if (!nm) { err.textContent = 'Enter a name.'; name.focus(); return; }
+      var icon = brand ? 'brand:' + brand[0] : st.icon;
+      busy(btn, call('accSave', { account: { id: a.id, name: nm, type: st.type, icon: icon, opening_balance: opening.value, opening_date: openingDate.value, archived: archived.checked } }))
         .then(function () { m.close(); toast('Account saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
-      h('div', { 'class': 'form-grid' }, field('Name', name), field('Type', type), field('Opening balance', opening), field('Opening date', openingDate),
-        a.id ? h('label', { 'class': 'check' }, archived, 'Archived (hidden from forms, history kept)') : null),
+      h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, 'Type of account'), typeRow),
+      brandBox, nameBox, emojiBox,
+      h('div', { 'class': 'form-grid' }, field('Opening balance', opening), field('Opening date', openingDate),
+        a.id ? h('label', { 'class': 'check full' }, archived, 'Archived (hidden from forms, history kept)') : null),
       err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
 

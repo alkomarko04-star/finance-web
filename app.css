@@ -372,6 +372,28 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); }
 .acc-add .acc-name { color: var(--accent-text); font-weight: 700; }
 .acc-add-ico { width: 44px; height: 44px; flex: none; border-radius: 14px; background: var(--accent); color: #ffffff; display: flex; align-items: center; justify-content: center; }
 .acc-add-ico svg { width: 22px; height: 22px; }
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 14px; font-weight: 800; font-size: 13px; letter-spacing: -0.02em; line-height: 1; text-transform: none; overflow: hidden; }
+.brand-mark.mid { font-size: 11px; }
+.brand-mark.long { font-size: 9px; letter-spacing: -0.03em; }
+.acc-ava.emoji { background: var(--ice); font-size: 22px; }
+.acc-card .c-name { display: inline-flex; align-items: center; gap: 10px; }
+.acc-card .c-name .acc-ava, .acc-card .c-name .brand-mark { width: 36px; height: 36px; border-radius: 11px; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+.acc-card .c-name .acc-ava.bank, .acc-card .c-name .acc-ava.inv, .acc-card .c-name .acc-ava.cash, .acc-card .c-name .acc-ava:not(.brand-mark):not(.emoji) { background: rgba(255,255,255,.18); color: #ffffff; }
+.acc-form { gap: 16px; }
+.acc-types { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.acc-types button { min-height: 64px; border-radius: 16px; border: 1.5px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; transition: border-color .15s, background .15s; }
+.acc-types button span { font-size: 20px; line-height: 1; }
+.acc-types button[aria-checked="true"] { border-color: var(--accent); background: var(--ice); color: var(--accent-text); }
+.brand-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.brand-opt { min-width: 0; padding: 10px 4px 8px; border-radius: 16px; border: 1.5px solid var(--border); background: var(--surface); color: var(--ink); font: inherit; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; }
+.brand-opt > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand-opt .brand-mark { width: 40px; height: 40px; border-radius: 12px; }
+.brand-opt[aria-checked="true"] { border-color: var(--accent); background: var(--ice); }
+.brand-opt:active { transform: scale(.96); }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px; }
+.emoji-grid button { height: 42px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 20px; cursor: pointer; }
+.emoji-grid button:first-child { font-size: 13px; font-weight: 700; }
+.emoji-grid button[aria-checked="true"] { border-color: var(--accent); background: var(--ice); }
 .acc-archived summary { cursor: pointer; color: var(--ink-2); font-size: 14px; padding: 6px; }
 .acc-top { display: flex; justify-content: space-between; align-items: center; }
 .icon-btn.round { width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
