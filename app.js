@@ -147,6 +147,7 @@
       case 'recurring': return { key: 'recList', method: 'recList', args: {} };
       case 'invest': return { key: 'invSummary', method: 'invSummary', args: {} };
       case 'accounts': case 'account': return { key: 'accSummary', method: 'accSummary', args: {} };
+      case 'more': return { key: 'moreSummary', method: 'moreSummary', args: {} };
       default: return null;
     }
   }
@@ -155,6 +156,7 @@
     bootstrap: function () { return call('bootstrap'); },
     planList: function () { return call('planList'); },
     accSummary: function () { return call('accSummary'); },
+    moreSummary: function () { return call('moreSummary'); },
     recList: function () { return call('recList'); },
     invSummary: function () { return call('invSummary'); },
     settings: function () { return Promise.all([call('emailStatus'), call('ruleList')]); },
@@ -203,7 +205,7 @@
     var jobs = [
       [cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }],
       [cacheKey('txList', TX_ALL), function () { return call('txList', { filters: TX_ALL }); }],
-      ['planList', LOADERS.planList], ['accSummary', LOADERS.accSummary], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
+      ['planList', LOADERS.planList], ['accSummary', LOADERS.accSummary], ['moreSummary', LOADERS.moreSummary], ['recList', LOADERS.recList], ['invSummary', LOADERS.invSummary]
     ];
     jobs.forEach(function (j) {
       var c = Cache.data[j[0]];
@@ -299,7 +301,9 @@
     filter: 'M4 6h16M7 12h10M10 18h4',
     close: 'M6 6l12 12M18 6L6 18',
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
-    pulse: 'M3 12h4l3-7 4 14 3-7h4'
+    pulse: 'M3 12h4l3-7 4 14 3-7h4',
+    grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+    download: 'M12 4v12M7 11l5 5 5-5M5 20h14'
   };
   function icon(name) {
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1894,6 +1898,12 @@
       grid.appendChild(h('div', { 'class': 'card span-12' }, h('h2', null, 'Privacy'),
         h('p', { 'class': 'muted small', style: 'margin-top:8px' }, 'Your data is stored in a Google Sheet that only this profile reads through the app. The PIN separates the two profiles inside the app, but the Google account that owns the app can open both spreadsheets directly.')));
       el.appendChild(grid);
+      if (S.settingsFocus) {
+        var want = S.settingsFocus;
+        S.settingsFocus = null;
+        var hit = Array.prototype.filter.call(grid.querySelectorAll('.card-head h2'), function (x) { return x.textContent.indexOf(want) === 0; })[0];
+        if (hit) setTimeout(function () { hit.closest('.card').scrollIntoView({ block: 'start' }); }, 30);
+      }
     });
   }
   function prefsCard() {
@@ -2041,16 +2051,50 @@
   }
 
   // ---------- more (phone) ----------
-  function renderMore(el) {
-    clear(el);
-    var list = h('div', { 'class': 'card' });
-    NAV.filter(function (n) { return MORE.indexOf(n[0]) >= 0; }).forEach(function (n) {
-      list.appendChild(h('button', { 'class': 'nav-btn', type: 'button', onclick: function () { go(n[0]); } }, icon(n[2]), n[1],
-        n[0] === 'review' && S.boot.reviewPending ? h('span', { 'class': 'nav-count' }, String(S.boot.reviewPending)) : null));
+  function renderMore(el, alive) {
+    return withCache('moreSummary', LOADERS.moreSummary, el, alive, function (d) {
+      clear(el);
+      var page = h('div', { 'class': 'more-b' });
+      var name = S.boot.profile.name || '';
+      page.appendChild(h('div', { 'class': 'hero more-profile' },
+        h('span', { 'class': 'mp-ava', 'aria-hidden': 'true' }, (name.trim()[0] || '•').toUpperCase()),
+        h('span', { 'class': 'mp-main' }, h('span', { 'class': 'mp-name' }, name), h('span', { 'class': 'mp-sub' }, 'Signed in · auto-locks after 30 min')),
+        h('button', { 'class': 'mp-lock', type: 'button', onclick: function () { lock(); } }, icon('lock'), 'Lock')));
+
+      var n = d.recurring.next;
+      if (n) {
+        var when = n.status === 'overdue' ? 'overdue by ' + (-n.days) + ' day' + (n.days === -1 ? '' : 's') : n.status === 'today' ? 'due today' : 'due in ' + n.days + ' day' + (n.days === 1 ? '' : 's');
+        page.appendChild(h('div', { 'class': 'more-due ' + n.status },
+          h('span', { 'class': 'md-ava', 'aria-hidden': 'true' }, initials(n.name)),
+          h('span', { 'class': 'md-main' }, h('span', { 'class': 'md-title' }, n.name + ' · ' + money(n.amount)), h('span', { 'class': 'md-sub' }, 'Recurring · ' + when)),
+          h('button', { type: 'button', onclick: function () { openRecPost(n); } }, 'Log it')));
+      }
+
+      var tile = function (title, sub, ic, cls, subCls, fn) {
+        return h('button', { 'class': 'more-tile', type: 'button', onclick: fn },
+          h('span', { 'class': 'mt-ico ' + cls }, icon(ic)),
+          h('span', { 'class': 'mt-text' }, h('span', { 'class': 'mt-title' }, title), h('span', { 'class': 'mt-sub ' + (subCls || '') }, sub)));
+      };
+      var b = d.budgets, r = d.recurring, inv = d.invest;
+      page.appendChild(h('div', { 'class': 'more-tiles' },
+        tile('Budgets & goals', b.count ? (b.over ? b.over + ' over · ' : '') + moneyShort(b.left) + ' left this month' : 'Set a monthly limit', 'target', 'blue', b.over ? 'bad' : 'blue', function () { go('plan'); }),
+        tile('Recurring', r.count ? r.count + ' active · ' + moneyShort(r.monthly) + ' / month' : 'Bills and salary', 'repeat', 'amber', 'amber', function () { go('recurring'); }),
+        tile('Investments', inv.has && inv.pct != null ? (inv.pct > 0 ? '+' : '') + plain(inv.pct, 1) + '% unrealized' : 'Stocks and dividends', 'chart', 'green', inv.pct > 0 ? 'good' : inv.pct < 0 ? 'bad' : '', function () { go('invest'); }),
+        tile('Categories', d.categories + ' · ' + d.rules + ' learned shop' + (d.rules === 1 ? '' : 's'), 'grid', 'navy', '', function () { S.settingsFocus = 'Categories'; go('settings'); })));
+
+      var row = function (title, value, ic, focus) {
+        return h('button', { 'class': 'more-row', type: 'button', onclick: function () { S.settingsFocus = focus; go('settings'); } },
+          icon(ic), h('span', { 'class': 'mr-title' }, title), value ? h('span', { 'class': 'mr-value' }, value) : null, h('span', { 'class': 'mr-chev', 'aria-hidden': 'true' }, '›'));
+      };
+      var st = settings();
+      page.appendChild(h('div', { 'class': 'more-set' },
+        h('h2', null, 'Settings'),
+        h('div', { 'class': 'more-list' },
+          row('Preferences', st.currency + ' · ' + ({ system: 'Auto', light: 'Light', dark: 'Dark' }[st.theme] || 'Auto'), 'gear', 'Preferences'),
+          row('Security & PIN', '', 'lock', 'Security'),
+          row('Export CSV', '', 'download', 'Export CSV'))));
+      el.appendChild(page);
     });
-    list.appendChild(h('button', { 'class': 'nav-btn', type: 'button', onclick: function () { lock(); } }, icon('lock'), 'Lock / sign out'));
-    el.appendChild(h('p', { 'class': 'muted small', style: 'margin:0 4px 10px' }, 'Signed in as ' + S.boot.profile.name));
-    el.appendChild(list);
   }
 
   // ---------- start ----------

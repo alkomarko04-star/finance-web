@@ -389,6 +389,45 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); }
 .acc-flows span:first-child { font-size: 12px; color: var(--ink-2); }
 .acc-flows span:last-child { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .acc-flows .in { color: var(--good-text); }
+/* More (direction B) */
+.more-b { display: flex; flex-direction: column; gap: 14px; max-width: 720px; margin-bottom: 20px; }
+.hero.more-profile { flex-direction: row; align-items: center; gap: 12px; padding: 16px; border-radius: 24px; }
+.mp-ava { width: 48px; height: 48px; flex: none; border-radius: 999px; background: var(--accent); color: #ffffff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; }
+.mp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mp-name { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-sub { font-size: 12px; color: var(--on-navy-2); }
+.mp-lock { flex: none; height: 38px; padding: 0 12px; border-radius: 12px; border: 0; background: rgba(255,255,255,.14); color: #ffffff; font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.mp-lock svg { width: 16px; height: 16px; }
+.more-due { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 18px; background: #fff7e6; color: #0f1b2d; }
+.more-due.overdue { background: #fff1ea; }
+.md-ava { width: 38px; height: 38px; flex: none; border-radius: 12px; background: var(--warning); color: #ffffff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; }
+.more-due.overdue .md-ava { background: var(--critical); }
+.md-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.md-title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-sub { font-size: 12px; color: #8a5a0b; }
+.more-due button { flex: none; height: 34px; padding: 0 14px; border-radius: 10px; border: 0; background: #ffffff; color: #b45309; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.more-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.more-tile { min-height: 116px; padding: 14px; border-radius: 20px; border: 0; background: var(--surface-2); color: var(--ink); display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; gap: 10px; text-align: left; cursor: pointer; font-family: inherit; min-width: 0; transition: background .15s, transform .15s; }
+.more-tile:hover { background: var(--ice); }
+.more-tile:active { transform: scale(.98); }
+.mt-ico { width: 38px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+.mt-ico svg { width: 19px; height: 19px; }
+.mt-ico.blue { background: var(--ice-2); color: var(--accent-text); }
+.mt-ico.amber { background: #fef3c7; color: #b45309; }
+.mt-ico.green { background: #dcfce7; color: #047857; }
+.mt-ico.navy { background: var(--navy); color: #ffffff; }
+.mt-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; width: 100%; }
+.mt-title { font-size: 14px; font-weight: 700; }
+.mt-sub { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.mt-sub.blue { color: var(--accent-text); } .mt-sub.amber { color: var(--warning-text); } .mt-sub.good { color: var(--good-text); } .mt-sub.bad { color: var(--critical-text); }
+.more-set h2 { font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 4px 4px 8px; }
+.more-list { border: 1px solid var(--border); border-radius: 20px; padding: 4px 0; display: flex; flex-direction: column; }
+.more-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font-family: inherit; }
+.more-row + .more-row { border-top: 1px solid var(--border); }
+.more-row svg { width: 20px; height: 20px; color: var(--accent-text); flex: none; }
+.mr-title { flex: 1; font-size: 15px; font-weight: 600; }
+.mr-value { font-size: 13px; color: var(--ink-2); }
+.mr-chev { font-size: 20px; color: var(--ink-2); line-height: 1; }
 /* Motion */
 button, a { -webkit-tap-highlight-color: transparent; }
 :focus:not(:focus-visible) { outline: none; }
