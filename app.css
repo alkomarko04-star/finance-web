@@ -463,6 +463,17 @@ details.table-view summary { cursor: pointer; color: var(--ink-2); }
 .mr-title { flex: 1; font-size: 15px; font-weight: 600; }
 .mr-value { font-size: 13px; color: var(--ink-2); }
 .mr-chev { font-size: 20px; color: var(--ink-2); line-height: 1; }
+.qa-bal { text-align: center; font-size: 12px; font-weight: 600; color: var(--on-navy-2); margin-top: -2px; }
+.qa-bal.short { color: #fdba74; }
+.acc-bal-hint { font-weight: 600; }
+.acc-bal-hint.short { color: var(--critical-text); }
+.bio-btn { width: 100%; min-height: 52px; margin-top: 16px; border-radius: 16px; background: var(--navy); color: var(--on-navy); border: 0; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.bio-btn:hover { background: var(--navy-2); }
+.bio-btn .bio-ico svg { width: 24px; height: 24px; }
+.bio-sec { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.bio-form { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: end; }
+.bio-form .error { grid-column: 1 / -1; }
+.chip-on { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #047857; font-weight: 700; font-size: 12px; }
 /* Motion */
 button, a { -webkit-tap-highlight-color: transparent; }
 :focus:not(:focus-visible) { outline: none; }

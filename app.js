@@ -303,7 +303,8 @@
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
     pulse: 'M3 12h4l3-7 4 14 3-7h4',
     grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-    download: 'M12 4v12M7 11l5 5 5-5M5 20h14'
+    download: 'M12 4v12M7 11l5 5 5-5M5 20h14',
+    face: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v1M15 9v1M12 9v4h-1M9 16c1.7 1.3 4.3 1.3 6 0'
   };
   function icon(name) {
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -448,6 +449,81 @@
     root.appendChild(h('div', { 'class': 'auth' }, cardEl));
   }
 
+  // ---------- Face ID / fingerprint ----------
+  // The server gives this phone a random sign-in secret (only its hash is kept there). The secret is
+  // stored here encrypted with a key that the phone's Face ID / fingerprint prompt produces
+  // (WebAuthn "prf" extension), so it can only be used after a successful biometric check.
+  var Bio = (function () {
+    function rand(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+    function b64(buf) { var s = '', a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+    function unb64(s) { var bin = atob(s), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+    function key(prf) { return crypto.subtle.importKey('raw', prf, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']); }
+    function storeKey(profileId) { return 'fin.bio.' + profileId; }
+    function friendly(e) {
+      if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) return new Error('Cancelled. You can use your PIN instead.');
+      if (e && e.name === 'InvalidStateError') return new Error('This phone already has a key for this profile. Try again.');
+      return e instanceof Error ? e : new Error(String(e));
+    }
+    function prfFrom(cred) {
+      var ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
+      return ext && ext.prf && ext.prf.results && ext.prf.results.first ? ext.prf.results.first : null;
+    }
+    function assertPrf(credId, salt) {
+      return navigator.credentials.get({ publicKey: {
+        challenge: rand(32), allowCredentials: [{ type: 'public-key', id: credId }], userVerification: 'required', timeout: 60000,
+        extensions: { prf: { eval: { first: salt } } }
+      } }).then(function (cred) {
+        var out = prfFrom(cred);
+        if (!out) throw new Error('This phone can\'t unlock with Face ID or fingerprint here. Use your PIN.');
+        return out;
+      });
+    }
+    return {
+      supported: function () {
+        return !IS_GAS && !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials && window.crypto && crypto.subtle);
+      },
+      has: function (profileId) { return !!Persist.get(storeKey(profileId)); },
+      forget: function (profileId) { Persist.del(storeKey(profileId)); },
+      /** Create the passkey, get its secret key, then ask the server (with the PIN) for a sign-in secret. */
+      enroll: function (profile, pin) {
+        var salt = rand(32), credId;
+        return navigator.credentials.create({ publicKey: {
+          challenge: rand(32), rp: { name: 'Finance' },
+          user: { id: rand(16), name: 'finance-' + profile.id, displayName: profile.name + ' (Finance)' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+          timeout: 60000, extensions: { prf: { eval: { first: salt } } }
+        } }).then(function (cred) {
+          credId = new Uint8Array(cred.rawId);
+          var ext = cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
+          if (!ext.prf || ext.prf.enabled === false) throw new Error('This phone or browser can\'t use Face ID or fingerprint for this app. Update the phone, or keep using your PIN.');
+          return prfFrom(cred) || assertPrf(credId, salt);
+        }).then(function (prf) {
+          return call('bioEnroll', { pin: pin }).then(function (k) {
+            var iv = rand(12);
+            return key(prf).then(function (aes) { return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, aes, new TextEncoder().encode(k.secret)); })
+              .then(function (ct) { Persist.set(storeKey(profile.id), { v: 1, cred: b64(credId), salt: b64(salt), iv: b64(iv), ct: b64(ct), device: k.device }); });
+          });
+        }).catch(function (e) { throw friendly(e); });
+      },
+      /** Face ID / fingerprint prompt, then sign in. Resolves like a PIN login. */
+      unlock: function (profileId) {
+        var r = Persist.get(storeKey(profileId));
+        if (!r) return Promise.reject(new Error('Face ID is not set up on this phone.'));
+        return assertPrf(unb64(r.cred), unb64(r.salt)).then(key).then(function (aes) {
+          return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(r.iv) }, aes, unb64(r.ct));
+        }).then(function (plain) {
+          return call('bioLogin', { profile: profileId, device: r.device, secret: new TextDecoder().decode(plain), home: true });
+        }).catch(function (e) {
+          if (e && e.code === 'BIO_GONE') Persist.del(storeKey(profileId));
+          if (e && e.name === 'OperationError') { Persist.del(storeKey(profileId)); e = new Error('Face ID sign-in needs to be set up again. Use your PIN.'); }
+          throw friendly(e);
+        });
+      },
+      device: function (profileId) { var r = Persist.get(storeKey(profileId)); return r ? r.device : null; }
+    };
+  })();
+
   function showLogin(message) {
     applyTheme('system');
     var err = errBox();
@@ -497,12 +573,31 @@
       });
     }
     pin.addEventListener('input', function () { if (pin.value.length === 6) submit(); });
+    var bioOn = Bio.supported() && Bio.has(p.id);
+    var bioBtn = null;
+    function tryBio() {
+      err.textContent = '';
+      bioBtn.disabled = true;
+      bioBtn.lastChild.textContent = 'Checking...';
+      Bio.unlock(p.id).then(function (res) {
+        TokenStore.set(res.token);
+        enterApp(res);
+      }).catch(function (e) {
+        bioBtn.disabled = false;
+        bioBtn.lastChild.textContent = 'Use Face ID or fingerprint';
+        err.textContent = e.message;
+        if (!Bio.has(p.id)) bioBtn.classList.add('hidden');
+        pin.focus();
+      });
+    }
+    if (bioOn) bioBtn = h('button', { 'class': 'btn bio-btn', type: 'button', onclick: tryBio }, h('span', { 'class': 'bio-ico', 'aria-hidden': 'true' }, icon('face')), h('span', null, 'Use Face ID or fingerprint'));
     authFrame([
-      h('h1', null, p.name), h('p', { 'class': 'muted' }, 'Enter your 6-digit PIN'),
+      h('h1', null, p.name), h('p', { 'class': 'muted' }, bioOn ? 'Unlock with Face ID or fingerprint, or enter your PIN' : 'Enter your 6-digit PIN'),
+      bioBtn,
       h('form', { 'class': 'stack', style: 'margin-top:16px', onsubmit: function (e) { e.preventDefault(); submit(); } }, pin, err, btn),
       h('button', { 'class': 'btn btn-ghost', type: 'button', style: 'margin-top:8px', onclick: function () { showLogin(); } }, '‹ Other profile')
     ]);
-    pin.focus();
+    if (!bioOn) pin.focus();
   }
 
   function showSetup(p) {
@@ -1002,6 +1097,15 @@
    * Add/edit transaction form. Also used for paste results and review-queue items.
    * opts: { source, title, notes, duplicates, catSource, reviewId, onSaved }
    */
+  /** "Balance Rp X" for the account a transaction spends from, flagged when the amount is more than that. */
+  function balanceText(accId, amount, spends, editing) {
+    var a = (S.boot.accounts || []).filter(function (x) { return x.id === accId; })[0];
+    if (!a) return { text: '', short: false };
+    var bal = Number(a.balance) || 0;
+    if (editing && editing.account_id === accId && (editing.type === 'expense' || editing.type === 'transfer')) bal += Number(editing.amount) || 0;
+    var short = spends && amount > bal;
+    return { short: short, text: short ? 'Not enough in ' + a.name + ': balance ' + money(bal) : 'Balance in ' + a.name + ': ' + money(bal) };
+  }
   function openTxForm(tx, opts) {
     opts = opts || {};
     var editing = !!(tx && tx.id);
@@ -1020,7 +1124,8 @@
     var catHint = h('span', { 'class': 'hint' }, opts.catSource === 'rule' ? 'Suggested from your past choices' : opts.catSource === 'keyword' ? 'Suggested' : '');
     var amtHint = h('span', { 'class': 'hint' });
     var accLabel = h('span', { 'class': 'field-label' }, 'Account');
-    var fAccount = h('label', { 'class': 'field' }, accLabel, account);
+    var accBal = h('span', { 'class': 'hint acc-bal-hint' });
+    var fAccount = h('label', { 'class': 'field' }, accLabel, account, accBal);
     var fTo = field('To account', toAccount);
     var fMerchant = field(state.type === 'income' ? 'Payer' : 'Merchant / payee', merchant);
     var fCat = field('Category', category, catHint);
@@ -1042,7 +1147,16 @@
       accLabel.textContent = tr ? 'From account' : 'Account';
       amtHint.textContent = adj ? 'Positive adds to the balance, negative subtracts.' : tr ? 'Transfers move money between your accounts and are not counted as spending.' : '';
       fillCats();
+      paintBal();
     }
+    function paintBal() {
+      var amt = Number(String(amount.value).replace(/[^0-9]/g, '')) || 0;
+      var b = balanceText(account.value, amt, state.type === 'expense' || state.type === 'transfer', editing ? tx : null);
+      accBal.textContent = b.text;
+      accBal.classList.toggle('short', b.short);
+    }
+    amount.addEventListener('input', paintBal);
+    account.addEventListener('change', paintBal);
     var typeSeg = seg([['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer'], ['adjustment', 'Adjust']], t.type, function (v) { state.type = v; sync(); });
 
     merchant.addEventListener('change', function () {
@@ -1053,7 +1167,7 @@
           catHint.textContent = s.source === 'rule' ? 'Suggested from your past choices' : 'Suggested';
           state.autoCat = true;
         }
-        if (!state.accountTouched && s.account_id) account.value = s.account_id;
+        if (!state.accountTouched && s.account_id) { account.value = s.account_id; paintBal(); }
       }).catch(function () { /* suggestion is optional */ });
     });
     category.addEventListener('change', function () {
@@ -1122,6 +1236,12 @@
     var dupBox = h('div');
     var amount = h('input', { 'class': 'qa-amount', inputmode: 'none', autocomplete: 'off', 'aria-label': 'Amount', placeholder: money(0), 'data-autofocus': true });
     var hint = h('div', { 'class': 'qa-hint' });
+    var qaBal = h('div', { 'class': 'qa-bal' });
+    function paintQaBal() {
+      var b = balanceText(account.value, Number(st.digits) || 0, st.type !== 'income', null);
+      qaBal.textContent = b.text;
+      qaBal.classList.toggle('short', b.short);
+    }
     var account = select(accountOptions(t.account_id), t.account_id, { 'class': 'qa-pill', 'aria-label': 'Account' });
     var toAccount = select(accountOptions(t.to_account_id, 'To account'), t.to_account_id, { 'class': 'qa-pill', 'aria-label': 'To account' });
     var arrow = h('span', { 'aria-hidden': 'true' }, '→');
@@ -1131,7 +1251,7 @@
     var saveBtn = h('button', { 'class': 'qa-save', type: 'submit' }, 'Save');
 
     function paintAmount() { amount.value = st.digits ? money(Number(st.digits)) : ''; }
-    function setDigits(d) { st.digits = String(d).replace(/\D/g, '').replace(/^0+/, '').slice(0, MAX_DIGITS); paintAmount(); }
+    function setDigits(d) { st.digits = String(d).replace(/\D/g, '').replace(/^0+/, '').slice(0, MAX_DIGITS); paintAmount(); if (typeof paintQaBal === 'function') paintQaBal(); }
     amount.addEventListener('input', function () { setDigits(amount.value); });
 
     var TYPES = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
@@ -1171,16 +1291,17 @@
       hint.textContent = tr ? 'Transfers are not counted as spending.' : '';
       saveBtn.textContent = 'Save ' + st.type;
       drawCats();
+      paintQaBal();
     }
 
     merchant.addEventListener('change', function () {
       if (!merchant.value.trim() || st.type === 'transfer' || (st.category && !st.autoCat)) return;
       call('suggest', { merchant: merchant.value, type: st.type }).then(function (s) {
         if (s.category && (st.autoCat || !st.category)) { st.category = s.category; st.autoCat = true; drawCats(); }
-        if (!st.accountTouched && s.account_id) account.value = s.account_id;
+        if (!st.accountTouched && s.account_id) { account.value = s.account_id; paintQaBal(); }
       }).catch(function () { /* suggestion is optional */ });
     });
-    account.addEventListener('change', function () { st.accountTouched = true; });
+    account.addEventListener('change', function () { st.accountTouched = true; paintQaBal(); });
 
     var QUICK = [[10000, '+10rb'], [25000, '+25rb'], [50000, '+50rb'], [100000, '+100rb'], [500000, '+500rb']];
     var quick = h('div', { 'class': 'qa-quick' }, QUICK.map(function (x) {
@@ -1200,6 +1321,7 @@
           h('div', { 'class': 'qa-tabs', role: 'group', 'aria-label': 'Type' }, tabs),
           h('button', { 'class': 'qa-round', type: 'button', 'aria-label': 'Paste from a bank message', onclick: function () { m.close(); openPaste(); } }, icon('paste'))),
         h('div', { 'class': 'qa-row' }, account, arrow, toAccount),
+        qaBal,
         amount,
         h('div', { 'class': 'qa-row' }, date),
         hint),
@@ -2045,13 +2167,51 @@
       busy(btn, call('changePin', { current: cur.value, next: p1.value })).then(function (res) {
         TokenStore.set(res.token);
         cur.value = p1.value = p2.value = '';
+        Bio.forget(S.boot.profile.id);
         toast('PIN changed. Other devices were signed out.');
       }).catch(function (x) { err.textContent = x.message; cur.value = ''; });
     } },
       h('div', { 'class': 'form-grid' }, h('div', { 'class': 'full' }, field('Current PIN', cur)), field('New PIN', p1), field('Confirm new PIN', p2)),
       err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn left', type: 'button', onclick: function () { lock('Signed out.'); } }, 'Sign out'), btn)));
+    c.appendChild(bioSection());
     c.appendChild(h('p', { 'class': 'hint', style: 'margin-top:10px' }, 'Sessions end after 30 minutes of inactivity or 6 hours in total. ' + (TokenStore.persistent ? 'Refreshing this tab keeps you signed in.' : 'This browser blocks session storage here, so a refresh signs you out.')));
     return c;
+  }
+  function bioSection() {
+    var box = h('div', { 'class': 'bio-sec' });
+    var prof = S.boot.profile;
+    function draw() {
+      clear(box);
+      box.appendChild(h('h3', null, 'Face ID or fingerprint'));
+      if (!Bio.supported()) {
+        box.appendChild(h('p', { 'class': 'hint' }, 'Available in the installed phone app (the GitHub Pages link), not on this page.'));
+        return;
+      }
+      if (Bio.has(prof.id)) {
+        var off = h('button', { 'class': 'btn', type: 'button', onclick: function () {
+          var dev = Bio.device(prof.id);
+          busy(off, call('bioRemove', { device: dev }).catch(function () { /* still forget it here */ })).then(function () {
+            Bio.forget(prof.id); toast('Face ID / fingerprint turned off on this phone'); draw();
+          });
+        } }, 'Turn off');
+        box.appendChild(h('div', { 'class': 'spread' }, h('p', { 'class': 'small', style: 'margin:0' }, h('span', { 'class': 'chip-on' }, 'On'), ' for ' + prof.name + ' on this phone.'), off));
+        return;
+      }
+      var pin = pinInput({ 'aria-label': 'Your PIN', autocomplete: 'current-password' });
+      pin.classList.remove('pin-input');
+      var err = errBox();
+      var on = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Turn on');
+      box.appendChild(h('p', { 'class': 'hint' }, 'Unlock ' + prof.name + ' on this phone with Face ID or a fingerprint. Your PIN still works. Changing the PIN turns this off.'));
+      box.appendChild(h('form', { 'class': 'bio-form', onsubmit: function (e) {
+        e.preventDefault();
+        err.textContent = '';
+        if (!/^\d{6}$/.test(pin.value)) { err.textContent = 'Enter your 6-digit PIN first.'; return; }
+        busy(on, Bio.enroll(prof, pin.value)).then(function () { toast('Face ID / fingerprint is on for this phone'); draw(); })
+          .catch(function (x) { err.textContent = x.message; pin.value = ''; });
+      } }, field('Confirm with your PIN', pin), on, err));
+    }
+    draw();
+    return box;
   }
   function emailCard(st) {
     var c = card('Email import', 'Off by default', 'span-6');
