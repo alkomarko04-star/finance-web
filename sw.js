@@ -5,10 +5,11 @@
  * localStorage for speed; see README "Speed and device storage".)
  */
 'use strict';
-const VERSION = '5ff908f2e8de';
+const VERSION = 'abfe4deb5dda';
 const CACHE = 'finance-shell-' + VERSION;
 const SHELL = ['./', './index.html', './app.css', './charts.js', './app.js', './config.js', './register.js',
-  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
+  './fonts/plus-jakarta-sans-latin.woff2', './fonts/plus-jakarta-sans-latin-ext.woff2'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE)
