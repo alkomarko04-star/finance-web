@@ -71,6 +71,13 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+/* No visible scrollbars, no double-tap zoom (owner's choice: app feel over browser zoom). */
+html { scrollbar-width: none; -ms-overflow-style: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { width: 0; height: 0; display: none; }
+* { scrollbar-width: none; }
+html, body { touch-action: manipulation; }
+/* iPhone zooms into inputs under 16px when focused. */
+@media (pointer: coarse) { .input, select, textarea, input { font-size: 16px; } }
 body {
   font: 15px/1.45 var(--font);
   background: var(--page); color: var(--ink);

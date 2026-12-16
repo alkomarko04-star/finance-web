@@ -2194,6 +2194,12 @@
     });
   }
 
+  // No pinch zoom (iPhone ignores user-scalable=no, so block the gesture itself).
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
   // ---------- start ----------
   if (TokenStore.get()) loadApp(); else showLogin();
 })();
