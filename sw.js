@@ -5,7 +5,7 @@
  * localStorage for speed; see README "Speed and device storage".)
  */
 'use strict';
-const VERSION = 'db44cd137c23';
+const VERSION = '4410ab822798';
 const CACHE = 'finance-shell-' + VERSION;
 const SHELL = ['./', './index.html', './app.css', './charts.js', './app.js', './config.js', './register.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

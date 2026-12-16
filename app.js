@@ -2290,7 +2290,7 @@
   // ---------- import past records from a Google Sheet ----------
   function importCard() {
     var c = card('Import from Google Sheet', 'One-time, for past records', 'span-6');
-    c.appendChild(h('p', { 'class': 'hint' }, 'Copy the rows of a sheet where you tracked your money by hand and paste them here. They are saved as past records without an account, so they show in your monthly totals, categories and budgets but do not change any balance.'));
+    c.appendChild(h('p', { 'class': 'hint' }, 'Upload a sheet where you tracked your money by hand (download it as CSV), or paste its rows. They are saved as past records without an account, so they show in your monthly totals, categories and budgets but do not change any balance.'));
     c.appendChild(h('div', { 'class': 'row', style: 'margin-top:10px' }, h('button', { 'class': 'btn btn-sm', type: 'button', onclick: openImport }, 'Import rows')));
     return c;
   }
@@ -2298,17 +2298,38 @@
     two_amounts: 'Has both money in and money out', no_category: 'No category' };
   var IMPORT_WARNINGS = { small_amount: 'Very small amount, check it is not a typo', date_order: 'Check the day and month' };
   function openImport() {
-    var ta = h('textarea', { 'class': 'input', rows: 8, maxlength: 90000, 'data-autofocus': true,
+    var ta = h('textarea', { 'class': 'input', rows: 8, maxlength: 90000,
       placeholder: 'In Google Sheets, select the rows (include the header row with TANGGAL, DESKRIPSI, KATEGORI, UANG MASUK, UANG KELUAR), copy, and paste here. A whole tab works too.' });
     var err = errBox();
-    var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Read rows');
+    var btn = h('button', { 'class': 'btn', type: 'submit' }, 'Read pasted rows');
+    var file = h('input', { type: 'file', accept: '.csv,text/csv', 'class': 'hidden' });
+    var fileBtn = h('button', { 'class': 'btn btn-primary', type: 'button', onclick: function () { file.click(); } }, 'Choose CSV file');
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      err.textContent = '';
+      if (f.size > 2000000) { err.textContent = 'That file is too big. Download only the Monthly Budget tab as CSV.'; return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        // drop empty rows (",,,,,") that Sheets adds below the data
+        var csv = String(rd.result || '').split('\n').filter(function (l) { return /[^,\s]/.test(l); }).join('\n');
+        busy(fileBtn, call('importPreview', { csv: csv })).then(function (p) { m.close(); openImportPreview(p); }).catch(function (x) { err.textContent = x.message; });
+      };
+      rd.onerror = function () { err.textContent = 'Could not read that file.'; };
+      rd.readAsText(f);
+    });
     var m = openModal('Import from Google Sheet', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
       if (!ta.value.trim()) { err.textContent = 'Paste the rows first.'; return; }
       busy(btn, call('importPreview', { text: ta.value })).then(function (p) { m.close(); openImportPreview(p); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('p', { 'class': 'muted small' }, 'Nothing is saved yet. Next you will match the categories and check every row.'),
-      ta, err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
+      h('div', { 'class': 'imp-sec' }, h('h3', null, 'Upload a CSV file (recommended)'),
+        h('p', { 'class': 'hint' }, 'In Google Sheets, open the tab, then File → Download → Comma-separated values (.csv). Choose that file here.'),
+        h('div', { 'class': 'row', style: 'margin-top:8px' }, fileBtn), file),
+      h('details', null, h('summary', { 'class': 'muted small' }, 'Or paste the rows instead'), h('div', { 'class': 'stack', style: 'margin-top:8px' }, ta)),
+      err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
   function openImportPreview(p) {
     var cats = S.boot.categories;
