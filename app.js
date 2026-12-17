@@ -301,6 +301,7 @@
     filter: 'M4 6h16M7 12h10M10 18h4',
     close: 'M6 6l12 12M18 6L6 18',
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+    del: 'M9 5h11v14H9l-6-7zM12.5 9.5l5 5M17.5 9.5l-5 5',
     pulse: 'M3 12h4l3-7 4 14 3-7h4',
     grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
     download: 'M12 4v12M7 11l5 5 5-5M5 20h14',
@@ -442,11 +443,25 @@
   }
 
   // ---------- auth screens ----------
-  function authFrame(children) {
-    var root = clear($('#root'));
-    var cardEl = h('div', { 'class': 'auth-card' }, children);
-    if (!TokenStore.persistent) cardEl.appendChild(h('p', { 'class': 'hint', style: 'margin-top:16px' }, 'This browser blocks storage here, so a page refresh will ask you to sign in again.'));
-    root.appendChild(h('div', { 'class': 'auth' }, cardEl));
+  /** Navy lock screen look: body colour and browser bar colour follow it while it is shown. */
+  function lockChrome(on) {
+    document.body.classList.toggle('is-locked', !!on);
+    Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function (m) {
+      if (!m.hasAttribute('data-orig')) m.setAttribute('data-orig', m.getAttribute('content') || '');
+      m.setAttribute('content', on ? '#0b2a5b' : m.getAttribute('data-orig'));
+    });
+  }
+  function lockFrame(children) {
+    lockChrome(true);
+    var inner = h('div', { 'class': 'lock-in' }, children);
+    if (!TokenStore.persistent) inner.appendChild(h('p', { 'class': 'lock-note' }, 'This browser blocks storage here, so a page refresh will ask you to sign in again.'));
+    var root = h('div', { 'class': 'lock' }, inner);
+    clear($('#root')).appendChild(root);
+    return root;
+  }
+  function avatar(p, extra) {
+    var letter = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
+    return h('span', { 'class': 'av av-' + ((p._i || 0) % 2) + (extra ? ' ' + extra : ''), 'aria-hidden': 'true' }, letter);
   }
 
   // ---------- Face ID / fingerprint ----------
@@ -526,26 +541,44 @@
 
   function showLogin(message) {
     applyTheme('system');
-    var err = errBox();
-    err.textContent = message || '';
-    var list = h('div', { 'class': 'profile-pick' }, h('div', { 'class': 'loading' }, 'Loading...'));
-    authFrame([h('h1', null, 'Finance'), h('p', { 'class': 'muted' }, 'Choose your profile'), err, list]);
+    var msg = h('p', { 'class': 'lock-msg', role: 'status' }, message || '');
+    var list = h('div', { 'class': 'lock-profiles' }, h('p', { 'class': 'lock-sub' }, 'Loading...'));
+    var foot = h('div', { 'class': 'lock-foot' });
+    lockFrame([h('div', { 'class': 'lock-brand' }, 'FINANCE'), h('h1', null, 'Who\'s in?'), msg, list, foot]);
     var saved = Persist.get('fin.profiles');
     var savedJson = saved ? JSON.stringify(saved) : '';
     if (saved) drawProfiles(saved); // instant; refreshed below (lock status etc.)
     call('profiles').then(function (profiles) {
       Persist.set('fin.profiles', profiles);
       if (JSON.stringify(profiles) !== savedJson && document.body.contains(list)) drawProfiles(profiles);
-    }).catch(function (e) { if (!saved) err.textContent = e.message; });
+    }).catch(function (e) { if (!saved) { msg.className = 'lock-msg err'; msg.textContent = e.message; } });
     function drawProfiles(profiles) {
       clear(list);
-      profiles.forEach(function (p) {
+      clear(foot);
+      var last = Persist.get('fin.lastProfile');
+      var bioNames = [];
+      profiles.forEach(function (p, i) {
+        p._i = i;
         var badge = !p.ready ? 'Not set up' : p.lockedMinutes ? 'Locked ' + p.lockedMinutes + ' min' : !p.hasPin ? 'Set PIN' : '';
-        list.appendChild(h('button', { 'class': 'profile-btn', type: 'button', disabled: !p.ready,
-          onclick: function () { if (p.hasPin) showPin(p); else showSetup(p); } },
-          h('span', null, p.name), badge ? h('span', { 'class': 'badge' }, badge) : null));
+        if (p.ready && p.hasPin && Bio.supported() && Bio.has(p.id)) bioNames.push(p.name);
+        list.appendChild(h('button', { 'class': 'lock-prof' + (p.id === last ? ' last' : ''), type: 'button', disabled: !p.ready,
+          'aria-label': p.name + (badge ? ', ' + badge : ''), onclick: function () { openProfile(p); } },
+          avatar(p), h('span', { 'class': 'nm' }, p.name), badge ? h('span', { 'class': 'tag' }, badge) : null));
       });
+      if (bioNames.length) foot.appendChild(h('div', { 'class': 'lock-pill' }, icon('face'), h('span', null, 'Face ID / fingerprint on for ' + bioNames.join(' & '))));
     }
+  }
+
+  /** Tap on a profile: Face ID at once when this phone has it for them (the tap lets the prompt open), else the PIN pad. */
+  function openProfile(p) {
+    if (!p.hasPin) { showSetup(p); return; }
+    if (!p.lockedMinutes && Bio.supported() && Bio.has(p.id)) showBio(p); else showPin(p);
+  }
+
+  function signedIn(res) {
+    if (S.boot) return; // already in (e.g. the PIN finished while a Face ID prompt was still open)
+    TokenStore.set(res.token);
+    enterApp(res);
   }
 
   function pinInput(props) {
@@ -554,50 +587,77 @@
     return el;
   }
 
-  function showPin(p) {
-    var pin = pinInput({ 'aria-label': 'PIN', 'data-autofocus': true, autocomplete: 'current-password' });
-    var err = errBox();
-    var btn = h('button', { 'class': 'btn btn-primary', type: 'submit', style: 'width:100%' }, 'Unlock');
-    function submit() {
-      if (pin.value.length !== 6) { err.textContent = 'Enter all 6 digits.'; return; }
-      err.textContent = '';
-      btn.textContent = 'Unlocking...';
-      busy(btn, call('login', { profile: p.id, pin: pin.value, home: true })).then(function (res) {
-        TokenStore.set(res.token);
-        enterApp(res);
-      }).catch(function (e) {
-        btn.textContent = 'Unlock';
-        err.textContent = e.message;
-        pin.value = '';
-        pin.focus();
-      });
-    }
-    pin.addEventListener('input', function () { if (pin.value.length === 6) submit(); });
+  function showPin(p, message) {
+    var code = '', working = false;
     var bioOn = Bio.supported() && Bio.has(p.id);
-    var bioBtn = null;
-    function tryBio() {
-      err.textContent = '';
-      bioBtn.disabled = true;
-      bioBtn.lastChild.textContent = 'Checking...';
-      Bio.unlock(p.id).then(function (res) {
-        TokenStore.set(res.token);
-        enterApp(res);
-      }).catch(function (e) {
-        bioBtn.disabled = false;
-        bioBtn.lastChild.textContent = 'Use Face ID or fingerprint';
-        err.textContent = e.message;
-        if (!Bio.has(p.id)) bioBtn.classList.add('hidden');
-        pin.focus();
+    var dots = h('div', { 'class': 'pin-dots', role: 'status' });
+    for (var i = 0; i < 6; i++) dots.appendChild(h('i'));
+    var msg = h('p', { 'class': 'lock-msg' + (message ? ' err' : ''), role: 'alert' }, message || '');
+    var back = h('button', { 'class': 'key ghost', type: 'button', onclick: backspace });
+    function paint() {
+      Array.prototype.forEach.call(dots.children, function (d, i) { d.classList.toggle('on', i < code.length); });
+      dots.setAttribute('aria-label', code.length + ' of 6 digits entered');
+      clear(back).appendChild(code ? icon('del') : document.createTextNode('Cancel'));
+      back.setAttribute('aria-label', code ? 'Delete' : 'Back to profiles');
+    }
+    function backspace() {
+      if (working) return;
+      if (code) { code = code.slice(0, -1); paint(); } else showLogin();
+    }
+    function press(d) {
+      if (working || code.length >= 6) return;
+      code += d;
+      msg.textContent = '';
+      paint();
+      if (code.length === 6) submit();
+    }
+    function submit() {
+      working = true;
+      dots.classList.remove('shake');
+      dots.classList.add('busy');
+      call('login', { profile: p.id, pin: code, home: true }).then(signedIn).catch(function (e) {
+        working = false;
+        code = '';
+        dots.classList.remove('busy');
+        paint();
+        msg.className = 'lock-msg err';
+        msg.textContent = e.message;
+        void dots.offsetWidth; // restart the shake
+        dots.classList.add('shake');
       });
     }
-    if (bioOn) bioBtn = h('button', { 'class': 'btn bio-btn', type: 'button', onclick: tryBio }, h('span', { 'class': 'bio-ico', 'aria-hidden': 'true' }, icon('face')), h('span', null, 'Use Face ID or fingerprint'));
-    authFrame([
-      h('h1', null, p.name), h('p', { 'class': 'muted' }, bioOn ? 'Unlock with Face ID or fingerprint, or enter your PIN' : 'Enter your 6-digit PIN'),
-      bioBtn,
-      h('form', { 'class': 'stack', style: 'margin-top:16px', onsubmit: function (e) { e.preventDefault(); submit(); } }, pin, err, btn),
-      h('button', { 'class': 'btn btn-ghost', type: 'button', style: 'margin-top:8px', onclick: function () { showLogin(); } }, '‹ Other profile')
+    var pad = h('div', { 'class': 'keypad' });
+    '123456789'.split('').forEach(function (d) { pad.appendChild(h('button', { 'class': 'key', type: 'button', onclick: function () { press(d); } }, d)); });
+    pad.appendChild(bioOn ? h('button', { 'class': 'key ghost', type: 'button', 'aria-label': 'Use Face ID or fingerprint', onclick: function () { if (!working) showBio(p); } }, icon('face')) : h('span'));
+    pad.appendChild(h('button', { 'class': 'key', type: 'button', onclick: function () { press('0'); } }, '0'));
+    pad.appendChild(back);
+    var root = lockFrame([
+      h('div', { 'class': 'lock-top' }, avatar(p, 'sm'), h('h2', null, p.name), h('p', { 'class': 'lock-sub' }, 'Enter your PIN'), dots, msg),
+      pad
     ]);
-    if (!bioOn) pin.focus();
+    paint();
+    // A computer keyboard works too.
+    function onKey(e) {
+      if (!document.body.contains(root)) { document.removeEventListener('keydown', onKey); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+      else if (e.key === 'Backspace') { e.preventDefault(); if (code) backspace(); }
+      else if (e.key === 'Escape' && !working) showLogin();
+    }
+    document.addEventListener('keydown', onKey);
+  }
+
+  /** Face ID / fingerprint: the prompt opens at once; cancel or failure falls back to the PIN pad. */
+  function showBio(p) {
+    var root = lockFrame([
+      h('div', { 'class': 'bio-ring' }, avatar(p)),
+      h('h2', { 'class': 'bio-title' }, 'Unlocking ' + p.name + '…'),
+      h('p', { 'class': 'lock-sub' }, 'Face ID or fingerprint'),
+      h('button', { 'class': 'lock-ghost-btn', type: 'button', onclick: function () { showPin(p); } }, 'Enter PIN instead')
+    ]);
+    Bio.unlock(p.id).then(signedIn).catch(function (e) {
+      if (document.body.contains(root)) showPin(p, e.message);
+    });
   }
 
   function showSetup(p) {
@@ -610,16 +670,15 @@
       err.textContent = '';
       if (!/^\d{6}$/.test(pin1.value)) { err.textContent = 'PIN must be exactly 6 digits.'; return; }
       if (pin1.value !== pin2.value) { err.textContent = 'The two PINs do not match.'; return; }
-      busy(btn, call('setupPin', { profile: p.id, code: code.value, pin: pin1.value, home: true })).then(function (res) {
-        TokenStore.set(res.token);
-        enterApp(res);
-      }).catch(function (e) { err.textContent = e.message; });
+      busy(btn, call('setupPin', { profile: p.id, code: code.value, pin: pin1.value, home: true })).then(signedIn).catch(function (e) { err.textContent = e.message; });
     }
-    authFrame([
-      h('h1', null, 'Set up ' + p.name), h('p', { 'class': 'muted' }, 'Enter the one-time setup code from the app owner, then choose a 6-digit PIN.'),
-      h('form', { 'class': 'stack', style: 'margin-top:16px', onsubmit: function (e) { e.preventDefault(); submit(); } },
-        field('Setup code', code), field('New PIN', pin1), field('Confirm PIN', pin2), err, btn),
-      h('button', { 'class': 'btn btn-ghost', type: 'button', style: 'margin-top:8px', onclick: function () { showLogin(); } }, '‹ Back')
+    lockFrame([
+      h('div', { 'class': 'lock-top' }, avatar(p, 'sm')),
+      h('div', { 'class': 'auth-card' },
+        h('h1', null, 'Set up ' + p.name), h('p', { 'class': 'muted' }, 'Enter the one-time setup code from the app owner, then choose a 6-digit PIN.'),
+        h('form', { 'class': 'stack', style: 'margin-top:16px', onsubmit: function (e) { e.preventDefault(); submit(); } },
+          field('Setup code', code), field('New PIN', pin1), field('Confirm PIN', pin2), err, btn),
+        h('button', { 'class': 'btn btn-ghost', type: 'button', style: 'margin-top:8px', onclick: function () { showLogin(); } }, '‹ Back'))
     ]);
   }
 
@@ -668,12 +727,14 @@
       }).catch(function (e) { if (e.code !== 'AUTH' && e.code !== 'NET') toast(e.message); });
       return;
     }
+    lockChrome(false);
     clear($('#root')).appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
     call('home').then(enterApp).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); });
   }
 
   /** Draw the app for a profile from whatever data is available (saved copy or fresh). */
   function startShell(boot, fresh) {
+    lockChrome(false);
     clearCache();
     S.boot = boot;
     Object.keys(fresh || {}).forEach(function (k) { cachePut(k, fresh[k]); }); // fresh first, so hydrate won't override
