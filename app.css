@@ -176,10 +176,10 @@ body.is-locked { background: #0b2a5b; }
 @keyframes pin-pulse { from { opacity: 1; } to { opacity: .35; } }
 @keyframes pin-shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 .keypad { width: 100%; max-width: 300px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 0; margin-top: auto; padding-top: 28px; }
-.key { justify-self: center; width: 72px; height: 72px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #ffffff; font: inherit; font-size: 28px; font-weight: 600; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background .1s, transform .1s; }
-.key:active { background: rgba(255,255,255,.24); transform: scale(.94); }
-.key.ghost { border-color: transparent; background: transparent; font-size: 15px; }
-.key svg { width: 30px; height: 30px; }
+.keypad .key { justify-self: center; width: 72px; height: 72px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #ffffff; font: inherit; font-size: 28px; font-weight: 600; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background .1s, transform .1s; }
+.keypad .key:active { background: rgba(255,255,255,.24); transform: scale(.94); }
+.keypad .key.ghost { border-color: transparent; background: transparent; font-size: 15px; }
+.keypad .key svg { width: 30px; height: 30px; }
 .bio-ring { margin-top: 16vh; width: 150px; height: 150px; border-radius: 50%; border: 3px solid #2563eb; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 10px rgba(37,99,235,.25), 0 0 60px 10px rgba(37,99,235,.45); animation: bio-glow 1.4s ease-in-out infinite alternate; }
 @keyframes bio-glow { from { box-shadow: 0 0 0 6px rgba(37,99,235,.18), 0 0 30px 4px rgba(37,99,235,.3); } to { box-shadow: 0 0 0 14px rgba(37,99,235,.3), 0 0 70px 14px rgba(37,99,235,.5); } }
 .lock .bio-title { margin-top: 40px; }
