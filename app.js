@@ -380,6 +380,76 @@
     return fmtCache[key];
   }
   function money(n) { return n == null || isNaN(n) ? '-' : moneyFormatter().format(n); }
+
+  // ---------- number inputs: live thousand dots (1.500.000), comma for decimals ----------
+  // <num-format> pure helpers, also run by test/num-format.test.js
+  function numSig(s) { return String(s).replace(/[^0-9,\-\u2212]/g, ''); }
+  // Re-group what the user typed. null = leave it alone (letters such as "50rb" or "Rp", parsed on save).
+  function numTyped(raw, dec, neg) {
+    var s = String(raw == null ? '' : raw);
+    if (/[a-z]/i.test(s)) return null;
+    var minus = !!neg && /^\s*[-\u2212]/.test(s);
+    var body = s.replace(/[^0-9,]/g, '');
+    if (!dec) body = body.replace(/,/g, '');
+    var i = body.indexOf(',');
+    var intp = i < 0 ? body : body.slice(0, i);
+    var frac = i < 0 ? null : body.slice(i + 1).replace(/,/g, '').slice(0, dec);
+    intp = intp.replace(/^0+(?=\d)/, '');
+    if (intp === '' && frac != null) intp = '0';
+    var out = intp.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (frac != null ? ',' + frac : '');
+    return (minus ? '-' : '') + out;
+  }
+  // A stored number (or numeric string such as "1500000.5") shown the same way.
+  function numShow(v, dec, neg) {
+    if (v === '' || v == null) return '';
+    var x = typeof v === 'number' ? v : Number(String(v).trim());
+    if (!isFinite(x)) { var t = numTyped(v, dec, neg); return t == null ? String(v) : t; }
+    var p = Math.abs(x).toFixed(dec || 0).split('.');
+    var frac = p[1] ? p[1].replace(/0+$/, '') : '';
+    return numTyped((x < 0 ? '-' : '') + p[0] + (frac ? ',' + frac : ''), dec, neg);
+  }
+  // Formatted text back to a plain number for saving: "1.500.000,5" -> 1500000.5.
+  // Sent as a number, not text, so "1,234" can never be re-read as 1234. Blanks and text with letters ("50rb") pass through.
+  function numRaw(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (s === '' || /[a-z]/i.test(s)) return s;
+    var t = s.replace(/\u2212/g, '-').replace(/[^0-9,\-]/g, '').replace(',', '.');
+    var n = Number(t);
+    return t !== '' && t !== '-' && isFinite(n) ? n : s;
+  }
+  // </num-format>
+  function numVal(v) { var n = Number(numRaw(v)); return isFinite(n) ? n : 0; }
+  // Format an input as you type and keep the cursor next to the same digit.
+  // opt.decimals: digits allowed after the comma (default 2); opt.negative: allow a leading minus.
+  function numField(el, opt) {
+    opt = opt || {};
+    var dec = opt.decimals == null ? 2 : opt.decimals, neg = !!opt.negative;
+    el.value = numShow(el.value, dec, neg);
+    var prev = el.value;
+    el.addEventListener('input', function (e) {
+      var v = el.value, caret = el.selectionStart == null ? v.length : el.selectionStart;
+      var it = (e && e.inputType) || '';
+      if (dec && it === 'insertText' && e.data === '.' && v.indexOf(',') < 0 && caret === v.length && v.charAt(caret - 1) === '.') {
+        v = v.slice(0, caret - 1) + ','; // a dot typed at the end starts the decimals
+      } else if ((it === 'deleteContentBackward' || it === 'deleteContentForward') && v.length < prev.length && numSig(v) === numSig(prev)) {
+        // only a thousands dot was deleted: delete the digit beside it instead
+        var j;
+        if (it === 'deleteContentBackward') { for (j = caret - 1; j >= 0 && !/\d/.test(v.charAt(j)); j--); if (j >= 0) { v = v.slice(0, j) + v.slice(j + 1); caret = j; } }
+        else { for (j = caret; j < v.length && !/\d/.test(v.charAt(j)); j++); if (j < v.length) v = v.slice(0, j) + v.slice(j + 1); }
+      }
+      var out = numTyped(v, dec, neg);
+      if (out == null) { if (el.value !== v) el.value = v; prev = v; return; }
+      var n = numSig(v.slice(0, caret)).length, atEnd = caret >= v.length;
+      if (out !== el.value) el.value = out;
+      prev = out;
+      if (document.activeElement === el) {
+        var p = out.length;
+        if (!atEnd) { var c = 0; p = 0; for (var k = 0; k < out.length && c < n; k++) { if (/[0-9,\-]/.test(out.charAt(k))) c++; p = k + 1; } }
+        try { el.setSelectionRange(p, p); } catch (x) { /* some input types refuse */ }
+      }
+    });
+    return el;
+  }
   function signed(n) { return (n > 0 ? '+' : '') + money(n); }
   function compact(n) {
     try { return new Intl.NumberFormat(settings().locale, { notation: 'compact', maximumFractionDigits: 1 }).format(n); } catch (e) { return String(Math.round(n)); }
@@ -1123,8 +1193,8 @@
     var cat = select([['', 'All categories']].concat(S.boot.categories.map(function (c) { return [c.name, c.name]; })), f.category);
     var acc = select([['', 'All accounts']].concat(accounts(true).map(function (a) { return [a.id, a.name]; })), f.account);
     var type = select([['', 'All types'], ['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer'], ['adjustment', 'Adjustment']], f.type);
-    var min = input({ inputmode: 'decimal', placeholder: 'Min', value: f.min || '' });
-    var max = input({ inputmode: 'decimal', placeholder: 'Max', value: f.max || '' });
+    var min = numField(input({ inputmode: 'decimal', placeholder: 'Min', value: f.min || '' }));
+    var max = numField(input({ inputmode: 'decimal', placeholder: 'Max', value: f.max || '' }));
     var hasExtra = !!(f.from || f.to || f.category || f.account || f.min || f.max || f.type === 'adjustment');
     var panel = h('div', { 'class': 'filters' + (S.filtersOpen || hasExtra ? '' : ' hidden') },
       field('From', from), field('To', to), field('Category', cat), field('Account', acc), field('Type', type),
@@ -1158,7 +1228,7 @@
 
     var seq = 0;
     function load() {
-      S.filters = { q: q.value, from: from.value, to: to.value, category: cat.value, account: acc.value, type: type.value, min: min.value, max: max.value };
+      S.filters = { q: q.value, from: from.value, to: to.value, category: cat.value, account: acc.value, type: type.value, min: numRaw(min.value), max: numRaw(max.value) };
       var mine = ++seq;
       var key = cacheKey('txList', S.filters);
       var hit = Cache.data[key];
@@ -1205,7 +1275,7 @@
     var t = Object.assign({ type: 'expense', date: S.boot.today, account_id: defaultAccount(), to_account_id: '', amount: '', category: '', merchant: '', note: '' }, tx || {});
     var state = { type: t.type, autoCat: false, accountTouched: editing || !!(tx && tx.account_id) };
     var err = errBox();
-    var amount = input({ inputmode: 'decimal', autocomplete: 'off', placeholder: 'e.g. 50.000 or 50rb', value: t.amount === '' || t.amount == null ? '' : String(t.amount), 'data-autofocus': true });
+    var amount = numField(input({ inputmode: 'decimal', autocomplete: 'off', placeholder: 'e.g. 50.000 or 50rb', value: t.amount === '' || t.amount == null ? '' : String(t.amount), 'data-autofocus': true }));
     var date = input({ type: 'date', value: t.date, required: true });
     var pastRecord = editing && !t.account_id && t.source === 'import';
     var account = select(accountOptions(t.account_id, pastRecord ? 'No account (past record)' : null), t.account_id);
@@ -1219,7 +1289,7 @@
     var accBal = h('span', { 'class': 'hint acc-bal-hint' });
     var fAccount = h('label', { 'class': 'field' }, accLabel, account, accBal);
     var fTo = field('To account', toAccount);
-    var fee = input({ inputmode: 'numeric', autocomplete: 'off', placeholder: 'Optional, e.g. 2.500', value: t.fee ? String(t.fee) : '' });
+    var fee = numField(input({ inputmode: 'decimal', autocomplete: 'off', placeholder: 'Optional, e.g. 2.500', value: t.fee ? String(t.fee) : '' }));
     var feeTouched = false;
     fee.addEventListener('input', function () { feeTouched = true; paintBal(); });
     var fFee = field('Admin fee', fee, h('span', { 'class': 'hint' }, 'Paid by the sending account on top of the amount. The other account gets only the amount.'));
@@ -1247,7 +1317,7 @@
       paintBal();
     }
     function paintBal() {
-      var toNum = function (x) { return Number(String(x || '').replace(/[^0-9]/g, '')) || 0; };
+      var toNum = function (x) { return /[a-z]/i.test(String(x || '')) ? Number(String(x).replace(/[^0-9]/g, '')) || 0 : numVal(x); };
       var amt = toNum(amount.value) + (state.type === 'transfer' ? toNum(fee.value) : 0);
       var b = balanceText(account.value, amt, state.type === 'expense' || state.type === 'transfer', editing ? tx : null);
       accBal.textContent = b.text;
@@ -1291,9 +1361,9 @@
 
     function payload() {
       return {
-        id: t.id, type: state.type, amount: amount.value, date: date.value, account_id: account.value,
+        id: t.id, type: state.type, amount: numRaw(amount.value), date: date.value, account_id: account.value,
         to_account_id: state.type === 'transfer' ? toAccount.value : '',
-        fee: state.type !== 'transfer' ? undefined : feeTouched || t.fee !== undefined ? fee.value : undefined,
+        fee: state.type !== 'transfer' ? undefined : feeTouched || t.fee !== undefined ? numRaw(fee.value) : undefined,
         category: state.type === 'expense' || state.type === 'income' ? category.value : '',
         merchant: state.type === 'adjustment' ? '' : merchant.value, note: note.value, source: opts.source || 'manual'
       };
@@ -1715,7 +1785,7 @@
     var cur = accBrand(a);
     var st = { type: a.type || 'bank', brand: cur ? cur[0] : (a.id && (a.type === 'bank' || a.type === 'ewallet') ? 'other' : ''), icon: a.icon && a.icon.indexOf('brand:') !== 0 ? a.icon : '' };
     var name = input({ value: a.name || '', maxlength: 60, placeholder: 'Account name' });
-    var opening = input({ inputmode: 'decimal', value: a.opening_balance != null ? String(a.opening_balance) : '0' });
+    var opening = numField(input({ inputmode: 'decimal', value: a.opening_balance != null ? String(a.opening_balance) : '0' }), { negative: true });
     var openingDate = input({ type: 'date', value: a.opening_date || S.boot.today });
     var archived = h('input', { type: 'checkbox', checked: !!a.archived });
     var err = errBox();
@@ -1773,7 +1843,7 @@
       var nm = brand ? brand[1] : name.value.trim();
       if (!nm) { err.textContent = 'Enter a name.'; name.focus(); return; }
       var icon = brand ? 'brand:' + brand[0] : st.icon;
-      busy(btn, call('accSave', { account: { id: a.id, name: nm, type: st.type, icon: icon, opening_balance: opening.value, opening_date: openingDate.value, archived: archived.checked } }))
+      busy(btn, call('accSave', { account: { id: a.id, name: nm, type: st.type, icon: icon, opening_balance: numRaw(opening.value), opening_date: openingDate.value, archived: archived.checked } }))
         .then(function () { m.close(); toast('Account saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, 'Type of account'), typeRow),
@@ -1868,13 +1938,13 @@
     var cats = S.boot.categories.filter(function (c) { return c.kind === 'expense' && !c.archived && (editing ? c.name === b.category : used.indexOf(c.name) < 0); });
     if (!cats.length) { toast('Every expense category already has a budget.'); return; }
     var category = select(cats.map(function (c) { return [c.name, c.name]; }), b.category, { disabled: editing });
-    var limit = input({ inputmode: 'decimal', value: b.monthly_limit ? String(b.monthly_limit) : '', placeholder: 'e.g. 2.000.000' });
+    var limit = numField(input({ inputmode: 'decimal', value: b.monthly_limit ? String(b.monthly_limit) : '', placeholder: 'e.g. 2.000.000' }));
     var warn = input({ type: 'number', min: 0, max: 100, step: 1, value: b.warn_pct ? String(b.warn_pct) : '', placeholder: settings().budget_warn_pct });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(editing ? 'Edit budget' : 'Add budget', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('budgetSave', { budget: { category: category.value, monthly_limit: limit.value, warn_pct: warn.value } }))
+      busy(btn, call('budgetSave', { budget: { category: category.value, monthly_limit: numRaw(limit.value), warn_pct: warn.value } }))
         .then(function () { m.close(); toast('Budget saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Category', category), field('Monthly limit', limit), field('Warn at % (blank = default)', warn)),
@@ -1889,10 +1959,10 @@
   function openGoalForm(g) {
     g = g || {};
     var name = input({ value: g.name || '', maxlength: 60 });
-    var target = input({ inputmode: 'decimal', value: g.target ? String(g.target) : '' });
+    var target = numField(input({ inputmode: 'decimal', value: g.target ? String(g.target) : '', placeholder: 'e.g. 10.000.000' }));
     var date = input({ type: 'date', value: g.target_date || '' });
     var linked = select([['', 'Track manually']].concat(accounts().map(function (a) { return [a.id, 'Balance of ' + a.name]; })), g.linked_account_id || '');
-    var saved = input({ inputmode: 'decimal', value: g.saved_amount ? String(g.saved_amount) : '0' });
+    var saved = numField(input({ inputmode: 'decimal', value: g.saved_amount ? String(g.saved_amount) : '0' }));
     var fSaved = field('Saved so far', saved);
     var sync = function () { fSaved.classList.toggle('hidden', !!linked.value); };
     linked.addEventListener('change', sync);
@@ -1900,7 +1970,7 @@
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(g.id ? 'Edit goal' : 'Add goal', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('goalSave', { goal: { id: g.id, name: name.value, target_amount: target.value, target_date: date.value, linked_account_id: linked.value, saved_amount: linked.value ? 0 : saved.value } }))
+      busy(btn, call('goalSave', { goal: { id: g.id, name: name.value, target_amount: numRaw(target.value), target_date: date.value, linked_account_id: linked.value, saved_amount: linked.value ? 0 : numRaw(saved.value) } }))
         .then(function () { m.close(); toast('Goal saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Name', name), field('Target amount', target), field('Target date (optional)', date), field('Progress from', linked), fSaved),
@@ -1952,7 +2022,7 @@
       start_date: S.boot.today, next_due: '', remind_days_before: 3, active: true, name: '' }, r || {});
     var state = { type: r.type };
     var name = input({ value: r.name, maxlength: 60, placeholder: 'e.g. Rent, Netflix, Salary' });
-    var amount = input({ inputmode: 'decimal', value: r.amount === '' ? '' : String(r.amount) });
+    var amount = numField(input({ inputmode: 'decimal', value: r.amount === '' ? '' : String(r.amount) }));
     var account = select(accountOptions(r.account_id), r.account_id);
     var toAccount = select(accountOptions(r.to_account_id, 'Choose account'), r.to_account_id);
     var category = h('select', { 'class': 'input' });
@@ -1976,7 +2046,7 @@
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(editing ? 'Edit recurring' : 'Add recurring', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('recSave', { rec: { id: r.id, name: name.value, type: state.type, amount: amount.value, account_id: account.value,
+      busy(btn, call('recSave', { rec: { id: r.id, name: name.value, type: state.type, amount: numRaw(amount.value), account_id: account.value,
         to_account_id: state.type === 'transfer' ? toAccount.value : '', category: state.type === 'transfer' ? '' : category.value, merchant: merchant.value,
         freq: freq.value, interval: interval.value, start_date: start.value, next_due: editing ? next.value : start.value, remind_days_before: remind.value, active: active.checked } }))
         .then(function () { m.close(); toast('Saved'); refreshAll(); }).catch(function (x) { err.textContent = x.message; });
@@ -1995,13 +2065,13 @@
     sync();
   }
   function openRecPost(r) {
-    var amount = input({ inputmode: 'decimal', value: String(r.amount) });
+    var amount = numField(input({ inputmode: 'decimal', value: String(r.amount) }));
     var date = input({ type: 'date', value: r.next_due });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Record');
     var m = openModal('Record ' + r.name, h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('recPost', { id: r.id, amount: amount.value, date: date.value })).then(function (res) {
+      busy(btn, call('recPost', { id: r.id, amount: numRaw(amount.value), date: date.value })).then(function (res) {
         m.close(); toast('Recorded. Next due ' + fmtDate(res.next_due)); refreshAll();
       }).catch(function (x) { err.textContent = x.message; });
     } }, h('p', { 'class': 'muted small' }, 'Adjust the amount if this bill varied.'),
@@ -2112,12 +2182,12 @@
     var date = input({ type: 'date', value: x.date });
     var ticker = input({ value: x.ticker, maxlength: 10, autocapitalize: 'characters', placeholder: 'e.g. BBCA', 'data-autofocus': true });
     var lots = input({ type: 'number', min: 1, step: 1, inputmode: 'numeric', value: String(x.lots) });
-    var price = input({ inputmode: 'decimal', value: String(x.price), placeholder: 'Price per share' });
-    var fees = input({ inputmode: 'decimal', value: String(x.fees), placeholder: '0' });
+    var price = numField(input({ inputmode: 'decimal', value: String(x.price), placeholder: 'Price per share' }), { decimals: 8 });
+    var fees = numField(input({ inputmode: 'decimal', value: String(x.fees), placeholder: '0' }));
     var note = input({ value: x.note, maxlength: 500 });
     var summary = h('div', { 'class': 'hint' });
     function calc() {
-      var l = Number(lots.value) || 0, p = Number(String(price.value).replace(/\./g, '').replace(',', '.')) || 0, f = Number(String(fees.value).replace(/\./g, '').replace(',', '.')) || 0;
+      var l = Number(lots.value) || 0, p = numVal(price.value), f = numVal(fees.value);
       var gross = l * 100 * p;
       summary.textContent = plain(l * 100, 0) + ' shares · gross ' + money(gross) + ' · ' + (side === 'buy' ? 'total cost ' + money(gross + f) : 'proceeds ' + money(gross - f));
     }
@@ -2127,7 +2197,7 @@
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(editing ? 'Edit trade' : 'Add trade', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('tradeSave', { trade: { id: x.id, side: side, account_id: account.value, date: date.value, ticker: ticker.value, lots: lots.value, price: price.value, fees: fees.value, note: note.value } }))
+      busy(btn, call('tradeSave', { trade: { id: x.id, side: side, account_id: account.value, date: date.value, ticker: ticker.value, lots: lots.value, price: numRaw(price.value), fees: numRaw(fees.value), note: note.value } }))
         .then(function () { m.close(); toast('Trade saved'); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
     } },
       seg([['buy', 'Buy'], ['sell', 'Sell']], side, function (v) { side = v; calc(); }),
@@ -2147,14 +2217,14 @@
     x = Object.assign({ date: S.boot.today, ticker: '', net_amount: '', account_id: (brokerOptions(d)[0] || [''])[0], note: '' }, x || {});
     var date = input({ type: 'date', value: x.date });
     var ticker = input({ value: x.ticker, maxlength: 10, placeholder: 'e.g. BBRI', 'data-autofocus': true });
-    var amount = input({ inputmode: 'decimal', value: String(x.net_amount), placeholder: 'Amount received after tax' });
+    var amount = numField(input({ inputmode: 'decimal', value: String(x.net_amount), placeholder: 'Amount received after tax' }));
     var account = select(brokerOptions(d, x.account_id), x.account_id);
     var note = input({ value: x.note, maxlength: 500 });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal(editing ? 'Edit dividend' : 'Add dividend', h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('divSave', { dividend: { id: x.id, date: date.value, ticker: ticker.value, net_amount: amount.value, account_id: account.value, note: note.value } }))
+      busy(btn, call('divSave', { dividend: { id: x.id, date: date.value, ticker: ticker.value, net_amount: numRaw(amount.value), account_id: account.value, note: note.value } }))
         .then(function () { m.close(); toast('Dividend saved'); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
     } },
       h('div', { 'class': 'form-grid' }, field('Ticker', ticker), field('Date', date), field('Net amount', amount), field('Brokerage account', account), h('div', { 'class': 'full' }, field('Note', note))),
@@ -2165,12 +2235,12 @@
         h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
   function openPriceForm(r) {
-    var price = input({ inputmode: 'decimal', value: r.price == null ? '' : String(r.price), 'data-autofocus': true });
+    var price = numField(input({ inputmode: 'decimal', value: r.price == null ? '' : String(r.price), 'data-autofocus': true }), { decimals: 8 });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
     var m = openModal('Current price of ' + r.ticker, h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
-      busy(btn, call('priceSave', { ticker: r.ticker, price: price.value })).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
+      busy(btn, call('priceSave', { ticker: r.ticker, price: numRaw(price.value) })).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
     } }, h('p', { 'class': 'muted small' }, 'Price per share. There are no live prices: update this whenever you want a fresh valuation.'),
       field('Price', price), err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
@@ -2487,7 +2557,7 @@
       cb.addEventListener('change', function () { r.on = cb.checked; draw(); });
       var date = input({ type: 'date', value: r.date, 'aria-label': 'Date' });
       date.addEventListener('change', function () { r.date = date.value; draw(); });
-      var amt = input({ inputmode: 'numeric', value: r.amount, 'aria-label': 'Amount' });
+      var amt = numField(input({ inputmode: 'numeric', value: r.amount, 'aria-label': 'Amount' }), { decimals: 0 });
       amt.addEventListener('change', function () { r.amount = amt.value.replace(/[^0-9]/g, ''); draw(); });
       var right;
       if (r.src.savings) right = h('span', { 'class': 'badge' }, 'Savings');
