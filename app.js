@@ -300,6 +300,7 @@
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
     filter: 'M4 6h16M7 12h10M10 18h4',
     close: 'M6 6l12 12M18 6L6 18',
+    keys: 'M6 6h.01M12 6h.01M18 6h.01M6 12h.01M12 12h.01M18 12h.01M12 18h.01',
     lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
     del: 'M9 5h11v14H9l-6-7zM12.5 9.5l5 5M17.5 9.5l-5 5',
     pulse: 'M3 12h4l3-7 4 14 3-7h4',
@@ -312,7 +313,7 @@
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', name === 'more' ? '3' : '1.8');
+    svg.setAttribute('stroke-width', name === 'more' || name === 'keys' ? '3' : '1.8');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
@@ -443,12 +444,12 @@
   }
 
   // ---------- auth screens ----------
-  /** Navy lock screen look: body colour and browser bar colour follow it while it is shown. */
+  /** Lock screen look: body colour and browser bar colour follow it while it is shown. */
   function lockChrome(on) {
     document.body.classList.toggle('is-locked', !!on);
     Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function (m) {
       if (!m.hasAttribute('data-orig')) m.setAttribute('data-orig', m.getAttribute('content') || '');
-      m.setAttribute('content', on ? '#0b2a5b' : m.getAttribute('data-orig'));
+      m.setAttribute('content', on ? '#1746a8' : m.getAttribute('data-orig'));
     });
   }
   function lockFrame(children) {
@@ -458,6 +459,35 @@
     var root = h('div', { 'class': 'lock' }, inner);
     clear($('#root')).appendChild(root);
     return root;
+  }
+  /** Opening screen picture: volcano, sun and blue hills. */
+  function sunScene() {
+    function el(tag, attrs, kids) {
+      var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+      (kids || []).forEach(function (c) { n.appendChild(c); });
+      return n;
+    }
+    function sun(r, opacity) { return el('circle', { cx: 286, cy: 292, r: r, fill: '#ffffff', opacity: opacity }); }
+    function hill(d, fill, opacity) { return el('path', { d: d, fill: fill, opacity: opacity || 1 }); }
+    return h('div', { 'class': 'sun-scene', 'aria-hidden': 'true' }, el('svg', { viewBox: '0 0 390 630', preserveAspectRatio: 'xMidYMax slice' }, [
+      el('defs', {}, [el('linearGradient', { id: 'sunVol', x1: 0, y1: 0, x2: 0, y2: 1 }, [
+        el('stop', { offset: 0, 'stop-color': '#3b6fce' }), el('stop', { offset: 1, 'stop-color': '#8fb6f7' })])]),
+      sun(86, .12), sun(62, .18), sun(40, 1),
+      hill('M-40 440C40 412 88 330 124 270c4-7 9-8 14-5 7 4 13 4 20 0 5-3 10-2 14 5 36 60 96 140 188 170v60H-40z', 'url(#sunVol)'),
+      hill('M148 268c4 0 7-1 10-3 5-3 10-2 14 5 36 60 96 140 188 170v40H190c-4-60-46-130-42-212z', '#a9c8fb', .45),
+      hill('M0 418c50-26 96-22 146-2s110 22 160-6c34-18 62-20 84-14v234H0z', '#5b92f2'),
+      hill('M0 462c60-32 118-14 170 4s130 14 220-34v198H0z', '#2f69dc'),
+      hill('M0 520c40-34 110-46 180-20s140 18 210-10v140H0z', '#1746a8'),
+      hill('M0 548c70-30 150-28 220-8s120 12 170 0v90H0z', '#0b2a5b')]));
+  }
+  function greeting() {
+    var hr = new Date().getHours();
+    return hr >= 4 && hr < 11 ? 'Good morning' : hr >= 11 && hr < 17 ? 'Good afternoon' : 'Good evening';
+  }
+  /** Shown while the app starts (same markup as in web/index.html and Index.html). */
+  function splash() {
+    return h('div', { 'class': 'splash', role: 'status' }, h('span', { 'class': 'splash-mark', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { 'class': 'splash-name' }, 'Finance'));
   }
   function avatar(p, extra) {
     var letter = String(p.name || '?').trim().charAt(0).toUpperCase() || '?';
@@ -543,8 +573,11 @@
     applyTheme('system');
     var msg = h('p', { 'class': 'lock-msg', role: 'status' }, message || '');
     var list = h('div', { 'class': 'lock-profiles' }, h('p', { 'class': 'lock-sub' }, 'Loading...'));
-    var foot = h('div', { 'class': 'lock-foot' });
-    lockFrame([h('div', { 'class': 'lock-brand' }, 'FINANCE'), h('h1', null, 'Who\'s in?'), msg, list, foot]);
+    lockFrame([
+      sunScene(),
+      h('div', { 'class': 'sun-head' }, h('p', null, greeting()), h('h1', null, 'Who\'s in?')),
+      h('div', { 'class': 'sun-sheet' }, msg, list)
+    ]).classList.add('sun');
     var saved = Persist.get('fin.profiles');
     var savedJson = saved ? JSON.stringify(saved) : '';
     if (saved) drawProfiles(saved); // instant; refreshed below (lock status etc.)
@@ -554,18 +587,15 @@
     }).catch(function (e) { if (!saved) { msg.className = 'lock-msg err'; msg.textContent = e.message; } });
     function drawProfiles(profiles) {
       clear(list);
-      clear(foot);
       var last = Persist.get('fin.lastProfile');
-      var bioNames = [];
       profiles.forEach(function (p, i) {
         p._i = i;
-        var badge = !p.ready ? 'Not set up' : p.lockedMinutes ? 'Locked ' + p.lockedMinutes + ' min' : !p.hasPin ? 'Set PIN' : '';
-        if (p.ready && p.hasPin && Bio.supported() && Bio.has(p.id)) bioNames.push(p.name);
+        var bioOn = p.ready && p.hasPin && !p.lockedMinutes && Bio.supported() && Bio.has(p.id);
+        var how = !p.ready ? 'Not set up' : p.lockedMinutes ? 'Locked for ' + p.lockedMinutes + ' min' : !p.hasPin ? 'Set your PIN' : bioOn ? 'Face ID or fingerprint' : 'Enter PIN';
         list.appendChild(h('button', { 'class': 'lock-prof' + (p.id === last ? ' last' : ''), type: 'button', disabled: !p.ready,
-          'aria-label': p.name + (badge ? ', ' + badge : ''), onclick: function () { openProfile(p); } },
-          avatar(p), h('span', { 'class': 'nm' }, p.name), badge ? h('span', { 'class': 'tag' }, badge) : null));
+          'aria-label': p.name + ', ' + how, onclick: function () { openProfile(p); } },
+          avatar(p), h('span', { 'class': 'who' }, h('span', { 'class': 'nm' }, p.name), h('span', { 'class': 'how' }, how)), icon(bioOn ? 'face' : p.lockedMinutes ? 'lock' : 'keys')));
       });
-      if (bioNames.length) foot.appendChild(h('div', { 'class': 'lock-pill' }, icon('face'), h('span', null, 'Face ID / fingerprint on for ' + bioNames.join(' & '))));
     }
   }
 
@@ -727,8 +757,8 @@
       }).catch(function (e) { if (e.code !== 'AUTH' && e.code !== 'NET') toast(e.message); });
       return;
     }
-    lockChrome(false);
-    clear($('#root')).appendChild(h('div', { 'class': 'loading' }, 'Loading...'));
+    lockChrome(true);
+    clear($('#root')).appendChild(splash());
     call('home').then(enterApp).catch(function (e) { if (e.code !== 'AUTH') showLogin(e.message); });
   }
 
