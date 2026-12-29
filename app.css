@@ -188,13 +188,13 @@ body.is-locked { background: #1746a8; }
   .sun-scene svg { height: calc(100% + 110px); }
   .sun-head { top: calc(env(safe-area-inset-top, 0px) + 28px); }
 }
-/* launch screen while the app starts */
-.splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: linear-gradient(#1746a8, #3f7df0); color: #ffffff; }
+/* launch screen while the app starts: same blue and same bars as the phone's own launch screen (scripts/build-web.js) */
+.splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #1746a8; color: #ffffff; }
 .splash-mark { display: flex; align-items: flex-end; gap: 9px; height: 60px; }
 .splash-mark i { width: 13px; height: 27px; border-radius: 4px; background: #ffffff; }
 .splash-mark i:nth-child(2) { height: 43px; }
 .splash-mark i:nth-child(3) { height: 60px; }
-.splash-name { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+.splash-name { position: absolute; top: calc(50% + 48px); font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
 .lock-top { display: flex; flex-direction: column; align-items: center; margin-top: 6vh; }
 .pin-dots { display: flex; gap: 16px; margin-top: 22px; }
 .pin-dots i { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.22); transition: background .12s, transform .12s; }
