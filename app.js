@@ -78,7 +78,7 @@
 
   var MUTATIONS = { txSave: 1, txDelete: 1, txUndo: 1, importSave: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
     goalSave: 1, goalDelete: 1, recSave: 1, recDelete: 1, recPost: 1, recSkip: 1, tradeSave: 1, tradeDelete: 1,
-    divSave: 1, divDelete: 1, priceSave: 1, settingsSave: 1, reviewDismiss: 1 };
+    divSave: 1, divDelete: 1, priceSave: 1, priceRefresh: 1, settingsSave: 1, reviewDismiss: 1 };
 
   function call(method, args) {
     args = args || {};
@@ -209,7 +209,8 @@
     ];
     jobs.forEach(function (j) {
       var c = Cache.data[j[0]];
-      if (!c || c.stale) cachedFetch(j[0], j[1]).catch(function () {});
+      var got = !c || c.stale ? cachedFetch(j[0], j[1]) : Promise.resolve(c.d);
+      got.then(function (d) { if (j[0] === 'invSummary') autoPrices(d); }).catch(function () {});
     });
   }
 
@@ -537,7 +538,7 @@
   }
   function pct(n) { return Math.round(n) + '%'; }
   function typeLabel(t) { return { expense: 'Expense', income: 'Income', transfer: 'Transfer', adjustment: 'Adjustment' }[t] || t; }
-  function acctTypeLabel(t) { return { bank: 'Bank', ewallet: 'E-wallet', cash: 'Cash', brokerage: 'Brokerage' }[t] || t; }
+  function acctTypeLabel(t) { return { bank: 'Bank', ewallet: 'E-wallet', cash: 'Cash', brokerage: 'Investment' }[t] || t; }
   function levelLabel(l) { return { ok: 'On track', warn: 'Near limit', over: 'Over budget' }[l]; }
   function statusChip(level) { return h('span', { 'class': 'status ' + level }, levelLabel(level)); }
 
@@ -1777,7 +1778,7 @@
   }
   function openAccount(id) { S.accountId = id; go('account'); }
   function accMeta(a) {
-    if (a.invest) return 'Cash ' + moneyShort(a.balance) + ' · ' + a.invest.stocks + ' stock' + (a.invest.stocks === 1 ? '' : 's');
+    if (a.invest) return 'Cash ' + moneyShort(a.balance) + ' · ' + a.invest.stocks + ' investment' + (a.invest.stocks === 1 ? '' : 's');
     var n = a.monthCount;
     return acctTypeLabel(a.type) + (n ? ' · ' + n + ' this month' : '');
   }
@@ -1857,7 +1858,7 @@
       });
       page.appendChild(h('button', { 'class': 'acc-add', type: 'button', onclick: function () { openAccountForm(); } },
         h('span', { 'class': 'acc-add-ico', 'aria-hidden': 'true' }, icon('plus')),
-        h('span', { 'class': 'acc-main' }, h('span', { 'class': 'acc-name' }, 'Add account'), h('span', { 'class': 'acc-meta' }, 'Bank, e-wallet, cash or brokerage'))));
+        h('span', { 'class': 'acc-main' }, h('span', { 'class': 'acc-name' }, 'Add account'), h('span', { 'class': 'acc-meta' }, 'Bank, e-wallet, cash or investment'))));
       if (archived.length) {
         var det = h('details', { 'class': 'acc-archived' }, h('summary', null, 'Archived accounts (' + archived.length + ')'));
         var al = h('div', { 'class': 'acc-list' });
@@ -1865,7 +1866,7 @@
         det.appendChild(al);
         page.appendChild(det);
       }
-      page.appendChild(h('p', { 'class': 'hint' }, 'Net worth counts stocks at cost in the history line and at today\'s prices for today. To correct a balance, open the account and tap Fix balance.'));
+      page.appendChild(h('p', { 'class': 'hint' }, 'Net worth counts investments at cost in the history line and at today\'s prices for today. To correct a balance, open the account and tap Fix balance.'));
       el.appendChild(page);
     });
   }
@@ -1884,10 +1885,10 @@
       var card = h('div', { 'class': 'acc-card ' + (a.type === 'brokerage' ? 'inv' : '') },
         h('div', { 'class': 'c-top' }, h('span', { 'class': 'c-name' }, accAvatar(a), a.name), h('span', { 'class': 'c-badge' }, acctTypeLabel(a.type) + (a.archived ? ' · Archived' : ''))),
         h('div', { 'class': 'c-body' },
-          h('span', { 'class': 'c-label' }, a.invest ? 'Cash + stocks' : 'Current balance'),
+          h('span', { 'class': 'c-label' }, a.invest ? 'Cash + investments' : 'Current balance'),
           h('span', { 'class': 'c-value' }, money(a.total)),
           h('span', { 'class': 'c-foot' }, a.invest
-            ? 'Cash ' + money(a.balance) + ' · Stocks ' + money(a.invest.value) + (a.invest.missingPrices ? ' (some at cost)' : '')
+            ? 'Cash ' + money(a.balance) + ' · Investments ' + money(a.invest.value) + (a.invest.missingPrices ? ' (some at cost)' : '')
             : 'Opened ' + fmtDate(a.opening_date) + ' with ' + money(a.opening_balance))));
       page.appendChild(card);
 
@@ -1970,7 +1971,7 @@
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
 
-    var TYPES = [['bank', 'Bank', '🏦'], ['ewallet', 'E-wallet', '📱'], ['cash', 'Cash', '💵'], ['brokerage', 'Brokerage', '📈']];
+    var TYPES = [['bank', 'Bank', '🏦'], ['ewallet', 'E-wallet', '📱'], ['cash', 'Cash', '💵'], ['brokerage', 'Investment', '📈']];
     var typeRow = h('div', { 'class': 'acc-types', role: 'radiogroup', 'aria-label': 'Type of account' });
     var brandBox = h('div', { 'class': 'acc-brand-box' });
     var nameBox = h('div', { 'class': 'field' }, h('span', { 'class': 'field-label' }, 'Name'), name);
@@ -2003,7 +2004,7 @@
       }
       var manual = !list || st.brand === 'other';
       nameBox.classList.toggle('hidden', !manual);
-      name.placeholder = st.type === 'bank' ? 'Bank name' : st.type === 'ewallet' ? 'E-wallet name' : st.type === 'cash' ? 'e.g. Wallet, Home cash' : 'e.g. Stockbit, Ajaib';
+      name.placeholder = st.type === 'bank' ? 'Bank name' : st.type === 'ewallet' ? 'E-wallet name' : st.type === 'cash' ? 'e.g. Wallet, Home cash' : 'e.g. Stockbit, Pluang, Indodax';
       emojiBox.classList.toggle('hidden', !manual);
       clear(emojiGrid);
       [''].concat(ACC_EMOJI).forEach(function (e) {
@@ -2262,141 +2263,476 @@
   }
 
   // ---------- investments ----------
+  // Asset keys ("BBCA", "US:VOO", "C:BTC", "O:Gold") are explained in core/Holdings.js.
+  var KINDS = {
+    idx: { name: 'Indonesian stocks & ETFs', short: 'Indonesia', emoji: '🇮🇩', prefix: '', unit: 'share', color: '#60a5fa', ph: 'e.g. BBCA or XIIT' },
+    us: { name: 'US stocks & ETFs', short: 'US', emoji: '🇺🇸', prefix: 'US:', unit: 'share', color: '#bfd3ff', ph: 'e.g. VOO or AAPL' },
+    crypto: { name: 'Crypto', short: 'Crypto', emoji: '🪙', prefix: 'C:', unit: 'coin', color: '#f59e0b', ph: 'e.g. BTC or Solana' },
+    other: { name: 'Other', short: 'Other', emoji: '📦', prefix: 'O:', unit: 'unit', color: '#34d399', ph: 'e.g. Gold, mutual fund' }
+  };
+  var KIND_ORDER = ['idx', 'us', 'crypto', 'other'];
+  // Offered right away; any other coin is found by searching CoinGecko.
+  var COINS = [['BTC', 'bitcoin', 'Bitcoin'], ['ETH', 'ethereum', 'Ethereum'], ['SOL', 'solana', 'Solana'], ['BNB', 'binancecoin', 'BNB'], ['XRP', 'ripple', 'XRP'],
+    ['USDT', 'tether', 'Tether'], ['USDC', 'usd-coin', 'USDC'], ['DOGE', 'dogecoin', 'Dogecoin'], ['ADA', 'cardano', 'Cardano'], ['TRX', 'tron', 'TRON']];
+  var COIN_API = 'https://api.coingecko.com/api/v3/';
+  var PRICE_MAX_AGE = 15 * 60 * 1000;
+
   function plClass(n) { return n > 0 ? 'pos' : n < 0 ? 'neg' : ''; }
+  function pct1(n) { return (n > 0 ? '+' : '') + plain(n, Math.abs(n) < 10 ? 2 : 1) + '%'; }
+  function assetKind(key) { var i = key.indexOf(':'); return i < 0 ? 'idx' : { US: 'us', C: 'crypto' }[key.slice(0, i)] || 'other'; }
+  function assetSymbol(key) { return assetKind(key) === 'idx' ? key : key.slice(key.indexOf(':') + 1); }
+  /** A price per unit: small prices keep their decimals ("Rp 0,1523"), large ones read like other amounts. */
+  function unitMoney(n, ccy) {
+    var a = Math.abs(n), cur = ccy || settings().currency;
+    var d = a >= 1000 && cur === 'IDR' ? 0 : a >= 1 ? 2 : 8;
+    try { return new Intl.NumberFormat(settings().locale, { style: 'currency', currency: cur, minimumFractionDigits: 0, maximumFractionDigits: d }).format(n); } catch (e) { return plain(n, d); }
+  }
+  function qtyText(kind, n, symbol) {
+    if (kind === 'idx') { var lots = n / 100; return plain(lots, 2) + ' lot' + (lots === 1 ? '' : 's'); }
+    if (kind === 'crypto') return plain(n, 8) + ' ' + symbol;
+    return plain(n, 8) + ' ' + KINDS[kind].unit + (n === 1 ? '' : 's');
+  }
+  function tradeUnits(x) { return assetKind(x.ticker) === 'idx' ? x.lots * 100 : x.lots; }
+  /** Rows saved on this device by an older version have no kind or symbol yet. */
+  function holdingRows(d) {
+    return d.holdings.map(function (r) { return Object.assign({ kind: assetKind(r.ticker), symbol: assetSymbol(r.ticker), name: '', dayChange: null, dayPct: null }, r); });
+  }
+  function holdingValue(r) { return r.marketValue == null ? r.cost : r.marketValue; }
+
+  // ----- price updates -----
+  function coinFetch(path) {
+    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 15000);
+    return fetch(COIN_API + path, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctrl ? ctrl.signal : undefined }).then(function (r) {
+      clearTimeout(timer);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }, function (e) { clearTimeout(timer); throw e; });
+  }
+  /** CoinGecko id -> {price, change}. Empty when it can't be reached (the last prices stay). */
+  function coinPrices(ids) {
+    if (!ids.length) return Promise.resolve({});
+    var cur = settings().currency.toLowerCase();
+    return coinFetch('simple/price?ids=' + encodeURIComponent(ids.join(',')) + '&vs_currencies=' + cur + '&include_24hr_change=true').then(function (res) {
+      var out = {};
+      ids.forEach(function (id) { var c = res[id]; if (c && c[cur] > 0) out[id] = { price: c[cur], change: c[cur + '_24h_change'] }; });
+      return out;
+    }).catch(function () { return {}; });
+  }
+  function priceAge(r) {
+    var t = r.priceAt ? Date.parse(r.priceAt + '+08:00') : NaN; // server times are WITA
+    return isNaN(t) ? Infinity : Date.now() - t;
+  }
+  function livePriced(d) { return holdingRows(d).filter(function (r) { return r.open && r.kind !== 'other'; }); }
+  /** Update the prices in the background when they are older than 15 minutes (tries at most once per 15 minutes). */
+  function autoPrices(d) {
+    if (!d || !S.boot) return;
+    var tried = S.priceTry && S.priceTry.id === S.boot.profile.id ? S.priceTry.t : 0;
+    if (Date.now() - tried < PRICE_MAX_AGE) return;
+    if (livePriced(d).some(function (r) { return priceAge(r) > PRICE_MAX_AGE; })) updatePrices(true);
+  }
+  /** Fetch new prices, save them and redraw the screen in place. quiet: no message. */
+  function updatePrices(quiet) {
+    if (S.pricing) return S.pricing;
+    if (!S.boot) return Promise.resolve();
+    var who = S.boot.profile.id;
+    var same = function () { return S.boot && S.boot.profile.id === who; };
+    S.priceTry = { id: who, t: Date.now() };
+    var hit = Cache.data.invSummary;
+    var job = (hit && !hit.stale ? Promise.resolve(hit.d) : LOADERS.invSummary()).then(function (d) {
+      return coinPrices(livePriced(d).filter(function (r) { return r.kind === 'crypto' && r.ref; }).map(function (r) { return r.ref; }));
+    }).then(function (crypto) {
+      if (!same()) return null;
+      return call('priceRefresh', { crypto: crypto });
+    }).then(function (res) {
+      if (!res || !same()) return;
+      var after = S.lastAfter;
+      S.lastAfter = null;
+      S.priceFailed = res.failed;
+      invalidateCache();
+      if (after && after.boot) {
+        S.boot = after.boot;
+        cachePut('bootstrap', after.boot);
+        if (after.key && after.view) cachePut(after.key, after.view);
+      }
+      if (!quiet) {
+        toast(!res.failed.length ? 'Prices updated' : (res.updated ? 'Updated, but no' : 'No') + ' price found for ' + res.failed.map(assetSymbol).join(', '));
+      }
+      setTimeout(prefetch, 300);
+    }).catch(function (e) { if (!quiet && e.code !== 'AUTH') toast(e.message); }).then(function () {
+      S.pricing = null;
+      if (same()) redrawPriced();
+    });
+    S.pricing = job;
+    Array.prototype.forEach.call(document.querySelectorAll('.inv-upd'), function (b) { b.classList.add('on'); b.disabled = true; });
+    return job;
+  }
+  /** Redraw the current screen where it is (no scroll jump), if it shows investment values. */
+  function redrawPriced() {
+    if (['invest', 'accounts', 'account', 'more'].indexOf(S.view) < 0) return;
+    var el = $('#view'), token = S.navToken;
+    if (!el || typingIn(el)) return;
+    Promise.resolve(VIEWS[S.view].render(el, function () { return S.navToken === token && !!S.boot; })).catch(function () { /* the next visit refreshes */ });
+  }
+  function updatedText(rows) {
+    var times = rows.filter(function (r) { return r.priceAt; }).map(function (r) { return r.priceAt; }).sort();
+    if (!times.length) return 'No prices yet';
+    var t = times[0]; // the oldest one, so this never sounds fresher than it is
+    return 'Updated ' + (t.slice(0, 10) === S.boot.today ? '' : shortDate(t.slice(0, 10)) + ' ') + t.slice(11, 16);
+  }
+
+  // ----- screen -----
+  function assetAvatar(r) {
+    return h('span', { 'class': 'acc-ava as-' + r.kind, 'aria-hidden': 'true' }, r.kind === 'other' ? initials(r.symbol) : r.symbol.slice(0, 4));
+  }
+  function holdingRow(r, d) {
+    var sub = qtyText(r.kind, r.shares, r.symbol);
+    return h('button', { 'class': 'acc-row', type: 'button', onclick: function () { openHolding(r, d); } },
+      assetAvatar(r),
+      h('span', { 'class': 'acc-main' }, h('span', { 'class': 'acc-name' }, r.name || r.symbol), h('span', { 'class': 'acc-meta' }, r.name && r.kind !== 'crypto' ? r.symbol + ' · ' + sub : sub)),
+      h('span', { 'class': 'acc-right' }, h('span', { 'class': 'acc-bal' }, money(holdingValue(r))),
+        r.unrealized == null ? h('span', { 'class': 'acc-delta' }, r.kind === 'other' ? 'Tap to set a price' : 'No price yet')
+          : h('span', { 'class': 'acc-delta ' + (r.unrealized > 0 ? 'up' : r.unrealized < 0 ? 'down' : '') }, r.unrealizedPct == null ? signedShort(r.unrealized) : signedShort(r.unrealized) + ' · ' + pct1(r.unrealizedPct))));
+  }
+  function tradeRow(x, d) {
+    var kind = assetKind(x.ticker), sym = assetSymbol(x.ticker), gross = tradeUnits(x) * x.price;
+    return h('div', { 'class': 'list-item' },
+      h('div', null, h('div', { 'class': 'title' }, (x.side === 'buy' ? 'Buy ' : 'Sell ') + (kind === 'crypto' ? '' : sym + ' · ') + qtyText(kind, tradeUnits(x), sym)),
+        h('div', { 'class': 'meta' }, fmtDate(x.date) + ' · at ' + (x.usd_price > 0 ? unitMoney(x.usd_price, 'USD') : unitMoney(x.price)) + (x.fees ? ' · fees ' + money(x.fees) : '') + ' · ' + (x.no_cash ? 'already owned' : accName(x.account_id)))),
+      h('div', { 'class': 'row', style: 'flex-wrap:nowrap' }, h('span', { 'class': 'num' }, x.no_cash ? money(gross + x.fees) : (x.side === 'buy' ? '−' : '+') + money(x.side === 'buy' ? gross + x.fees : gross - x.fees)),
+        h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function () { openTradeForm(x, d); } }, 'Edit')));
+  }
+  /** First five rows, the rest behind a button. */
+  function shortList(items, draw, none) {
+    var box = h('div', { 'class': 'list' });
+    if (!items.length) { box.appendChild(empty(none)); return box; }
+    items.slice(0, 5).forEach(function (x) { box.appendChild(draw(x)); });
+    if (items.length > 5) {
+      var more = h('button', { 'class': 'link-btn att-more', type: 'button', onclick: function () {
+        box.removeChild(more);
+        items.slice(5).forEach(function (x) { box.appendChild(draw(x)); });
+      } }, 'Show ' + (items.length - 5) + ' more');
+      box.appendChild(more);
+    }
+    return box;
+  }
+
   function renderInvest(el, alive) {
     return withCache('invSummary', LOADERS.invSummary, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
+      var t = d.totals, rows = holdingRows(d);
+      var open = rows.filter(function (r) { return r.open; }), closed = rows.filter(function (r) { return !r.open; });
       var hasBroker = d.brokerageAccounts.some(function (a) { return !a.archived; });
-      var actions = h('div', { 'class': 'row', style: 'margin-bottom:14px' },
-        h('button', { 'class': 'btn btn-primary', type: 'button', disabled: !hasBroker, onclick: function () { openTradeForm(null, d); } }, '+ Trade'),
-        h('button', { 'class': 'btn', type: 'button', disabled: !hasBroker, onclick: function () { openDivForm(null, d); } }, '+ Dividend'),
-        h('span', { 'class': 'muted small' }, 'Average price ' + (d.includeFees ? 'includes' : 'excludes') + ' buy fees · change in Settings · prices are entered manually'));
-      el.appendChild(actions);
-      if (!hasBroker) el.appendChild(h('div', { 'class': 'banner', style: 'margin-bottom:14px' }, h('span', null, 'Add a brokerage account first (e.g. your RDN / Stockbit cash).'),
-        h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { openAccountForm({ type: 'brokerage' }); } }, 'Add brokerage account')));
+      var page = h('div', { 'class': 'acc-b' });
+      var value = open.reduce(function (s, r) { return s + holdingValue(r); }, 0);
 
-      var t = d.totals;
-      var grid = h('div', { 'class': 'grid' });
-      var investedValue = d.split.missingPrices ? d.split.invested : d.split.marketValue;
-      grid.appendChild(tile('Brokerage cash', money(d.split.cash), null, 'span-4'));
-      grid.appendChild(tile('Invested (cost)', money(t.cost), d.split.missingPrices ? d.split.missingPrices + ' holding(s) without a price' : 'Market value ' + money(t.marketValue), 'span-4'));
-      var unrealEl = tile('Unrealized P/L', signed(t.unrealized), t.pricedCost > 0 ? pct((t.unrealized / t.pricedCost) * 100) + ' on priced holdings' : 'Set current prices to see this', 'span-4');
-      unrealEl.querySelector('.value').classList.add(plClass(t.unrealized) || 'x');
-      grid.appendChild(unrealEl);
-      var realEl = tile('Realized P/L', signed(t.realized), 'After fees' + (d.includeFees ? '' : ' (buy fees counted here)'), 'span-4');
-      realEl.querySelector('.value').classList.add(plClass(t.realized) || 'x');
-      grid.appendChild(realEl);
-      grid.appendChild(tile('Dividends', money(t.dividends), 'Net received', 'span-4'));
-      var splitCard = card('Cash vs invested', d.split.missingPrices ? 'Invested at cost' : 'Invested at market value', 'span-4');
-      var splitBox = h('div');
-      splitCard.appendChild(splitBox);
-      Charts.split(splitBox, [{ name: 'Cash ' + money(d.split.cash), cls: 's2', value: d.split.cash }, { name: 'Invested ' + money(investedValue), cls: 's1', value: investedValue }], money);
-      grid.appendChild(splitCard);
-      el.appendChild(grid);
-
-      var open = d.holdings.filter(function (r) { return r.open; });
-      var closed = d.holdings.filter(function (r) { return !r.open; });
-      var hc = card('Holdings', open.length + ' open', 'span-12');
-      hc.style.marginTop = '16px';
-      if (open.length) {
-        var tbl = h('table', { 'class': 'data' }, h('thead', null, h('tr', null, ['Ticker', 'Lots', 'Avg price', 'Current price', 'Market value', 'Unrealized', 'Realized', 'Dividends'].map(function (x, i) { return h('th', { 'class': i ? 'num' : '' }, x); }))));
-        var tb = h('tbody');
-        open.forEach(function (r) {
-          tb.appendChild(h('tr', null,
-            h('td', null, h('strong', null, r.ticker)),
-            h('td', { 'class': 'num' }, plain(r.lots, 2)),
-            h('td', { 'class': 'num' }, plain(r.avgPrice, 2)),
-            h('td', { 'class': 'num' }, h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { openPriceForm(r); } }, r.price == null ? 'Set price' : plain(r.price, 2))),
-            h('td', { 'class': 'num' }, r.marketValue == null ? '-' : money(r.marketValue)),
-            h('td', { 'class': 'num ' + plClass(r.unrealized || 0) }, r.unrealized == null ? '-' : signed(r.unrealized) + (r.unrealizedPct == null ? '' : ' (' + pct(r.unrealizedPct) + ')')),
-            h('td', { 'class': 'num ' + plClass(r.realized) }, signed(r.realized)),
-            h('td', { 'class': 'num' }, money(r.dividends))));
+      var hero = h('div', { 'class': 'hero nw' });
+      hero.appendChild(h('div', { 'class': 'h-top' }, h('span', { 'class': 'h-label' }, 'Portfolio value'),
+        t.dayBase > 0 ? h('span', { 'class': 'nw-chip' }, (t.dayChange >= 0 ? '▲ ' : '▼ ') + signedShort(t.dayChange) + ' · ' + pct1(t.dayChange / t.dayBase * 100) + ' last day') : null));
+      hero.appendChild(h('div', { 'class': 'h-value' }, money(value)));
+      hero.appendChild(h('div', { 'class': 'h-split' },
+        h('div', { 'class': 'h-cell' }, h('span', null, 'Profit / loss'), h('span', null, t.pricedCost > 0 ? signed(t.unrealized) + ' (' + pct1(t.unrealized / t.pricedCost * 100) + ')' : '-')),
+        h('div', { 'class': 'h-cell' }, h('span', null, 'Money put in'), h('span', null, money(t.cost)))));
+      var groups = KIND_ORDER.map(function (k) {
+        var items = open.filter(function (r) { return r.kind === k; }).sort(function (a, b) { return holdingValue(b) - holdingValue(a); });
+        return { k: KINDS[k], items: items, total: items.reduce(function (s, r) { return s + holdingValue(r); }, 0) };
+      }).filter(function (g) { return g.items.length; });
+      if (groups.length > 1 && value > 0) {
+        var bar = h('div', { 'class': 'stackbar', 'aria-hidden': 'true' }), legend = h('div', { 'class': 'nw-legend' });
+        groups.forEach(function (g) {
+          bar.appendChild(h('span', { style: 'width:' + (g.total / value * 100).toFixed(2) + '%;background:' + g.k.color }));
+          legend.appendChild(h('span', null, h('i', { style: 'background:' + g.k.color }), g.k.short + ' ' + Math.round(g.total / value * 100) + '%'));
         });
-        tbl.appendChild(tb);
-        hc.appendChild(h('div', { 'class': 'table-wrap' }, tbl));
-      } else hc.appendChild(empty('No open positions.'));
-      if (closed.length) {
-        var det = h('details', { 'class': 'table-view' }, h('summary', null, 'Closed positions (' + closed.length + ')'));
-        closed.forEach(function (r) { det.appendChild(h('div', { 'class': 'list-item' }, h('strong', null, r.ticker), h('span', { 'class': 'num ' + plClass(r.realized) }, 'Realized ' + signed(r.realized) + ' · dividends ' + money(r.dividends)))); });
-        hc.appendChild(det);
+        hero.appendChild(bar);
+        hero.appendChild(legend);
       }
-      el.appendChild(hc);
+      var live = livePriced(d);
+      if (live.length) {
+        hero.appendChild(h('div', { 'class': 'inv-foot' }, h('span', { 'class': 'h-foot' }, updatedText(live)),
+          h('button', { 'class': 'inv-upd' + (S.pricing ? ' on' : ''), type: 'button', disabled: !!S.pricing, onclick: function () { updatePrices(false); } }, icon('repeat'), 'Update prices')));
+      }
+      page.appendChild(hero);
 
-      var g2 = h('div', { 'class': 'grid', style: 'margin-top:16px' });
-      var tc = card('Trade log', d.trades.length + ' trades', 'span-7');
-      var tl = h('div', { 'class': 'list' });
-      d.trades.forEach(function (x) {
-        var gross = x.lots * 100 * x.price;
-        tl.appendChild(h('div', { 'class': 'list-item' },
-          h('div', null, h('div', { 'class': 'title' }, (x.side === 'buy' ? 'Buy ' : 'Sell ') + x.ticker + ' · ' + plain(x.lots, 0) + ' lot' + (x.lots === 1 ? '' : 's') + ' @ ' + plain(x.price, 2)),
-            h('div', { 'class': 'meta' }, fmtDate(x.date) + ' · fees ' + money(x.fees) + ' · ' + accName(x.account_id))),
-          h('div', { 'class': 'row' }, h('span', { 'class': 'num' }, (x.side === 'buy' ? '−' : '+') + money(x.side === 'buy' ? gross + x.fees : gross - x.fees)),
-            h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function () { openTradeForm(x, d); } }, 'Edit'))));
+      if (!hasBroker) {
+        page.appendChild(h('div', { 'class': 'banner' }, h('span', null, 'First add the account you invest with, for example Stockbit, Pluang or Indodax.'),
+          h('button', { 'class': 'btn btn-sm btn-primary', type: 'button', onclick: function () { openAccountForm({ type: 'brokerage' }); } }, 'Add account')));
+      } else {
+        var act = function (label, ic, off, fn) { return h('button', { 'class': 'qa-tile', type: 'button', disabled: off, onclick: fn }, h('span', { 'class': 'qa-ico' }, icon(ic)), label); };
+        page.appendChild(h('div', { 'class': 'qa-tiles three' },
+          act('Buy', 'plus', false, function () { openTradeForm(null, d); }),
+          act('Sell', 'out', !open.length, function () { openTradeForm({ side: 'sell' }, d); }),
+          act('Dividend', 'in', !rows.length, function () { openDivForm(null, d); })));
+      }
+
+      if (!open.length) page.appendChild(empty('No investments yet. Tap Buy to add a stock, ETF, coin or anything else you own.'));
+      groups.forEach(function (g) {
+        page.appendChild(h('section', { 'class': 'acc-group' },
+          h('div', { 'class': 'acc-ghead inv-ghead' }, h('span', null, g.k.name), h('span', { 'class': 'num' }, money(g.total))),
+          h('div', { 'class': 'acc-list' }, g.items.map(function (r) { return holdingRow(r, d); }))));
       });
-      if (!d.trades.length) tl.appendChild(empty('No trades yet.'));
-      tc.appendChild(tl);
-      g2.appendChild(tc);
-      var dc = card('Dividends', null, 'span-5');
-      var dl = h('div', { 'class': 'list' });
-      d.dividends.forEach(function (x) {
-        dl.appendChild(h('div', { 'class': 'list-item' }, h('div', null, h('div', { 'class': 'title' }, x.ticker), h('div', { 'class': 'meta' }, fmtDate(x.date) + ' · ' + accName(x.account_id))),
-          h('div', { 'class': 'row' }, h('span', { 'class': 'num pos' }, '+' + money(x.net_amount)),
-            h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function () { openDivForm(x, d); } }, 'Edit'))));
-      });
-      if (!d.dividends.length) dl.appendChild(empty('No dividends yet.'));
-      dc.appendChild(dl);
-      g2.appendChild(dc);
-      el.appendChild(g2);
+
+      if (rows.length) {
+        var line = function (k, v, cls) { return h('div', { 'class': 'list-item' }, h('span', { 'class': 'muted' }, k), h('span', { 'class': 'num ' + (cls || '') }, v)); };
+        page.appendChild(h('div', { 'class': 'wcard' }, h('h2', null, 'Totals'), h('div', { 'class': 'list' },
+          line('Profit from sales', signed(t.realized), plClass(t.realized)),
+          line('Dividends received', money(t.dividends), t.dividends ? 'pos' : ''),
+          line('Fees paid', money(t.fees)),
+          line('Cash in investment accounts', money(d.split.cash), d.split.cash < 0 ? 'neg' : ''))));
+      }
+      if (closed.length) {
+        var det = h('details', { 'class': 'acc-archived' }, h('summary', null, 'Sold completely (' + closed.length + ')'));
+        closed.forEach(function (r) {
+          det.appendChild(h('div', { 'class': 'list-item' }, h('strong', null, r.name || r.symbol), h('span', { 'class': 'num ' + plClass(r.realized + r.dividends) }, signed(r.realized + r.dividends))));
+        });
+        page.appendChild(det);
+      }
+      if (d.trades.length) page.appendChild(h('section', null, h('div', { 'class': 'sect-head' }, h('h2', null, 'Buys and sells')), shortList(d.trades, function (x) { return tradeRow(x, d); })));
+      if (d.dividends.length) {
+        page.appendChild(h('section', null, h('div', { 'class': 'sect-head' }, h('h2', null, 'Dividends')), shortList(d.dividends, function (x) {
+          return h('div', { 'class': 'list-item' }, h('div', null, h('div', { 'class': 'title' }, assetSymbol(x.ticker)), h('div', { 'class': 'meta' }, fmtDate(x.date) + ' · ' + accName(x.account_id))),
+            h('div', { 'class': 'row' }, h('span', { 'class': 'num pos' }, '+' + money(x.net_amount)),
+              h('button', { 'class': 'btn btn-sm btn-ghost', type: 'button', onclick: function () { openDivForm(x, d); } }, 'Edit')));
+        })));
+      }
+      if (rows.length) {
+        page.appendChild(h('p', { 'class': 'hint' }, 'Stock, ETF and dollar prices come from Google Finance and can be up to 20 minutes late. ',
+          h('a', { href: 'https://www.coingecko.com', target: '_blank', rel: 'noopener noreferrer' }, 'Crypto data by CoinGecko'),
+          '. Average price ' + (d.includeFees ? 'includes' : 'leaves out') + ' buying fees (change in Settings).'));
+      }
+      el.appendChild(page);
+      autoPrices(d);
     });
+  }
+
+  /** One holding: figures, its trades, and what you can do with it. */
+  function openHolding(r, d) {
+    var line = function (k, v, cls) { return h('div', { 'class': 'list-item' }, h('span', { 'class': 'muted' }, k), h('span', { 'class': 'num ' + (cls || '') }, v)); };
+    var then = function (fn) { return function () { m.close(); fn(); }; };
+    var mine = d.trades.filter(function (x) { return x.ticker === r.ticker; });
+    var per = r.kind === 'idx' || r.kind === 'us' ? 'share' : KINDS[r.kind].unit;
+    var when = r.priceAt ? shortDate(r.priceAt.slice(0, 10)) + ' ' + r.priceAt.slice(11, 16) : '';
+    var failed = (S.priceFailed || []).indexOf(r.ticker) >= 0;
+    var m = openModal(r.name ? r.name + ' (' + r.symbol + ')' : r.symbol, h('div', { 'class': 'stack' },
+      h('div', { 'class': 'inv-big' }, h('span', { 'class': 'v num' }, money(holdingValue(r))),
+        r.unrealized == null ? h('span', { 'class': 'muted small' }, 'Shown at what you paid: no price yet')
+          : h('span', { 'class': 'num ' + plClass(r.unrealized) }, signed(r.unrealized) + (r.unrealizedPct == null ? '' : ' (' + pct1(r.unrealizedPct) + ')'))),
+      failed ? h('div', { 'class': 'banner' }, h('span', null, 'The last update found no price for this. Check the ticker, or set the price yourself.')) : null,
+      h('div', { 'class': 'list' },
+        line('You own', qtyText(r.kind, r.shares, r.symbol) + (r.kind === 'idx' ? ' (' + plain(r.shares, 0) + ' shares)' : '')),
+        line('Average price per ' + per, unitMoney(r.avgPrice)),
+        r.price == null ? null : line('Price per ' + per, (r.ccy === 'USD' && settings().currency !== 'USD' ? unitMoney(r.quote, 'USD') + ' · ' : '') + unitMoney(r.price)),
+        r.dayChange == null ? null : line(r.kind === 'crypto' ? 'Last 24 hours' : 'Last trading day', signed(r.dayChange) + ' (' + pct1(r.dayPct) + ')', plClass(r.dayChange)),
+        r.realized ? line('Profit from sales', signed(r.realized), plClass(r.realized)) : null,
+        r.dividends ? line('Dividends', money(r.dividends), 'pos') : null),
+      when ? h('p', { 'class': 'hint' }, r.source === 'manual' ? 'Price you set on ' + when + (r.kind === 'other' ? '.' : '. The next update replaces it.') : 'Price from ' + (r.kind === 'crypto' ? 'CoinGecko' : 'Google Finance') + ', updated ' + when + '.') : null,
+      h('div', { 'class': 'actions', style: 'justify-content:flex-start' },
+        h('button', { 'class': 'btn btn-primary', type: 'button', onclick: then(function () { openTradeForm({ side: 'buy', ticker: r.ticker }, d); }) }, 'Buy more'),
+        h('button', { 'class': 'btn', type: 'button', onclick: then(function () { openTradeForm({ side: 'sell', ticker: r.ticker }, d); }) }, 'Sell'),
+        h('button', { 'class': 'btn', type: 'button', onclick: then(function () { openPriceForm(r); }) }, 'Set price')),
+      h('h3', null, 'Buys and sells'),
+      shortList(mine, function (x) { var el = tradeRow(x, d); el.querySelector('button').addEventListener('click', function () { m.close(); }); return el; }, 'None')));
   }
   function brokerOptions(d, current) {
     return d.brokerageAccounts.filter(function (a) { return !a.archived || a.id === current; }).map(function (a) { return [a.id, a.name]; });
   }
+
+  /** Text box that finds a coin. get() returns {symbol, id, name} once one is picked. */
+  function coinPicker(start, onPick) {
+    var picked = start || null, seq = 0;
+    var box = h('div', { 'class': 'chips inv-coins' });
+    var inp = input({ value: picked ? picked.symbol : '', maxlength: 40, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: KINDS.crypto.ph });
+    var msg = h('span', { 'class': 'hint' }, picked ? picked.name : '');
+    function show(list) {
+      clear(box);
+      list.forEach(function (c) {
+        box.appendChild(h('button', { 'class': 'chip', type: 'button', 'aria-pressed': String(!!picked && picked.id === c.id), onclick: function () {
+          picked = c;
+          seq++; // drop a search that is still running
+          inp.value = c.symbol;
+          msg.textContent = c.name;
+          show([c]);
+          onPick();
+        } }, c.symbol, h('span', { 'class': 'muted small' }, c.name === c.symbol ? '' : c.name)));
+      });
+    }
+    function known(q) {
+      return COINS.filter(function (c) { return !q || c[0].toLowerCase().indexOf(q) === 0 || c[2].toLowerCase().indexOf(q) === 0; })
+        .map(function (c) { return { symbol: c[0], id: c[1], name: c[2] }; });
+    }
+    var search = debounce(function (q, mine) {
+      if (mine !== seq) return;
+      coinFetch('search?query=' + encodeURIComponent(q)).then(function (res) {
+        if (mine !== seq) return;
+        var list = known(q);
+        (res.coins || []).slice(0, 8).forEach(function (c) {
+          if (!list.some(function (x) { return x.id === c.id; })) list.push({ symbol: String(c.symbol).toUpperCase(), id: c.id, name: String(c.name).slice(0, 60) });
+        });
+        msg.textContent = list.length ? 'Pick your coin' : 'No coin found with that name';
+        show(list);
+      }).catch(function () { if (mine === seq) msg.textContent = known(q).length ? 'Pick your coin' : 'Could not search for coins. Try again in a minute.'; });
+    }, 450);
+    inp.addEventListener('input', function () {
+      var q = inp.value.trim().toLowerCase(), mine = ++seq;
+      picked = null;
+      msg.textContent = q ? 'Searching…' : '';
+      show(known(q));
+      if (q.length >= 2) search(q, mine); else if (q) msg.textContent = 'Pick your coin';
+    });
+    if (!picked) show(known(''));
+    return { el: h('div', { 'class': 'stack' }, field('Coin', inp, msg), box), get: function () { return picked; }, input: inp };
+  }
+
+  /** Add or edit a buy or sell. x.ticker without x.id = a new trade in something already held. */
   function openTradeForm(x, d) {
     var editing = !!(x && x.id);
-    x = Object.assign({ side: 'buy', date: S.boot.today, ticker: '', lots: '', price: '', fees: '', account_id: (brokerOptions(d)[0] || [''])[0], note: '' }, x || {});
-    var side = x.side;
+    var rows = holdingRows(d), held = rows.filter(function (r) { return r.open; });
+    x = Object.assign({ side: 'buy', date: S.boot.today, ticker: '', lots: '', price: '', fees: '', account_id: '', note: '', usd_price: 0, fx: 0, no_cash: false }, x || {});
+    var fixed = !editing && !!x.ticker;
+    if (!x.account_id) { // the account last used for this asset, else the last one used at all
+      var lastT = d.trades.filter(function (y) { return !x.ticker || y.ticker === x.ticker; })[0];
+      var opts0 = brokerOptions(d);
+      x.account_id = lastT && opts0.some(function (o) { return o[0] === lastT.account_id; }) ? lastT.account_id : (opts0[0] || [''])[0];
+    }
+    var base = settings().currency;
+    var st = { side: x.side, kind: x.ticker ? assetKind(x.ticker) : Persist.get('fin.lastKind') || 'idx', mode: 'price', ccy: '' };
+    if (!KINDS[st.kind]) st.kind = 'idx';
+    function defCcy() { return base !== 'USD' && (editing && assetKind(x.ticker) === st.kind ? x.usd_price > 0 : st.kind === 'us') ? 'USD' : base; }
+    st.ccy = defCcy();
+
     var account = select(brokerOptions(d, x.account_id), x.account_id);
     var date = input({ type: 'date', value: x.date });
-    var ticker = input({ value: x.ticker, maxlength: 10, autocapitalize: 'characters', placeholder: 'e.g. BBCA', 'data-autofocus': true });
-    var lots = input({ type: 'number', min: 1, step: 1, inputmode: 'numeric', value: String(x.lots) });
-    var price = numField(input({ inputmode: 'decimal', value: String(x.price), placeholder: 'Price per share' }), { decimals: 8 });
+    var ticker = input({ value: x.ticker ? assetSymbol(x.ticker) : '', maxlength: 40, autocomplete: 'off', spellcheck: 'false' });
+    var heldPick = select(held.map(function (r) { return [r.ticker, (r.name || r.symbol) + ' · ' + qtyText(r.kind, r.shares, r.symbol)]; }), x.ticker || (held[0] || {}).ticker);
+    var xr = rows.filter(function (r) { return r.ticker === x.ticker; })[0];
+    var coin = coinPicker(st.kind === 'crypto' && xr ? { symbol: xr.symbol, id: xr.ref, name: xr.name } : null, function () { price.focus(); });
+    var qty = numField(input({ inputmode: 'decimal', value: String(x.lots), placeholder: '0' }), { decimals: 8 });
+    var price = numField(input({ inputmode: 'decimal', value: String(x.usd_price > 0 && st.ccy === 'USD' ? x.usd_price : x.price), placeholder: '0' }), { decimals: 8 });
+    var fx = numField(input({ inputmode: 'decimal', value: x.fx > 0 ? String(x.fx) : d.fx > 0 ? String(d.fx) : '', placeholder: 'e.g. 17.500' }), { decimals: 4 });
     var fees = numField(input({ inputmode: 'decimal', value: String(x.fees), placeholder: '0' }));
     var note = input({ value: x.note, maxlength: 500 });
-    var summary = h('div', { 'class': 'hint' });
-    function calc() {
-      var l = Number(lots.value) || 0, p = numVal(price.value), f = numVal(fees.value);
-      var gross = l * 100 * p;
-      summary.textContent = plain(l * 100, 0) + ' shares · gross ' + money(gross) + ' · ' + (side === 'buy' ? 'total cost ' + money(gross + f) : 'proceeds ' + money(gross - f));
-    }
-    [lots, price, fees].forEach(function (i) { i.addEventListener('input', calc); });
-    ticker.addEventListener('input', function () { ticker.value = ticker.value.toUpperCase(); });
+    var owned = h('input', { type: 'checkbox', checked: !!x.no_cash });
+    var summary = h('div', { 'class': 'inv-sum' });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
-    var m = openModal(editing ? 'Edit trade' : 'Add trade', h('form', { 'class': 'stack', onsubmit: function (e) {
-      e.preventDefault();
-      busy(btn, call('tradeSave', { trade: { id: x.id, side: side, account_id: account.value, date: date.value, ticker: ticker.value, lots: lots.value, price: numRaw(price.value), fees: numRaw(fees.value), note: note.value } }))
-        .then(function () { m.close(); toast('Trade saved'); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
-    } },
-      seg([['buy', 'Buy'], ['sell', 'Sell']], side, function (v) { side = v; calc(); }),
-      h('div', { 'class': 'form-grid' }, field('Ticker', ticker), field('Date', date), field('Lots (1 lot = 100 shares)', lots), field('Price per share', price),
-        field('Fees', fees), field('Brokerage account', account), h('div', { 'class': 'full' }, field('Note', note))),
-      summary, err, h('div', { 'class': 'actions' },
+    var assetBox = h('div'), priceBox = h('div', { 'class': 'form-grid' }), ownedBox = h('label', { 'class': 'check' }, owned, 'I already owned this (don\'t take the money from the account)');
+    var qtyLabel = h('span', { 'class': 'field-label' }), qtyHint = h('div', { 'class': 'row' });
+    var askedFx = false, price0 = editing ? price.value : null, ccy0 = st.ccy;
+
+    /** The asset being traded: {key, coin} or null while nothing valid is chosen. */
+    function asset() {
+      if (fixed) return { key: x.ticker, kind: assetKind(x.ticker) };
+      if (st.side === 'sell' && !editing) return heldPick.value ? { key: heldPick.value, kind: assetKind(heldPick.value) } : null;
+      if (st.kind === 'crypto') { var c = coin.get(); return c ? { key: 'C:' + c.symbol, kind: 'crypto', coin: c } : null; }
+      var s = ticker.value.trim();
+      return s ? { key: KINDS[st.kind].prefix + (st.kind === 'other' ? s : s.toUpperCase()), kind: st.kind } : null;
+    }
+    function kindNow() { var a = fixed || (st.side === 'sell' && !editing) ? asset() : null; return a ? a.kind : st.kind; }
+    function numbers() {
+      var k = kindNow(), units = numVal(qty.value) * (k === 'idx' ? 100 : 1), v = numVal(price.value);
+      var usd = st.ccy === 'USD' && base !== 'USD', rate = usd ? numVal(fx.value) : 1;
+      // Untouched while editing: keep the exact stored price (the box shows at most 8 decimals).
+      if (price0 !== null && st.mode === 'price' && st.ccy === ccy0 && price.value === price0) v = x.usd_price > 0 && usd ? x.usd_price : x.price;
+      var each = st.mode === 'total' ? (units > 0 ? v / units : 0) : v; // per unit, in the chosen currency
+      return { units: units, each: each, usd: usd, rate: rate, gross: units * each * rate, fees: numVal(fees.value) };
+    }
+    function calc() {
+      var n = numbers();
+      summary.textContent = n.gross > 0 ? (st.side === 'buy' ? 'Total cost ' + money(n.gross + n.fees) : 'You receive ' + money(n.gross - n.fees)) +
+        (st.mode === 'total' ? ' · ' + unitMoney(n.each, n.usd ? 'USD' : base) + ' each' : '') : '';
+    }
+    function needFx() {
+      if (askedFx || numVal(fx.value) > 0) return;
+      askedFx = true;
+      call('fxRate').then(function (r) { if (r.rate > 0 && !numVal(fx.value)) { fx.value = numShow(r.rate, 4); calc(); } }).catch(function () { /* can be typed */ });
+    }
+    function draw() {
+      var k = kindNow(), K = KINDS[k];
+      clear(assetBox);
+      if (fixed) assetBox.appendChild(h('div', { 'class': 'inv-fixed' }, assetAvatar(xr), h('strong', null, xr.name || xr.symbol)));
+      else if (st.side === 'sell' && !editing) assetBox.appendChild(field('What did you sell?', heldPick));
+      else {
+        var types = h('div', { 'class': 'acc-types', role: 'radiogroup', 'aria-label': 'Kind of investment' });
+        KIND_ORDER.forEach(function (key) {
+          types.appendChild(h('button', { type: 'button', role: 'radio', 'aria-checked': String(st.kind === key), onclick: function () {
+            if (st.kind === key) return;
+            st.kind = key; st.ccy = defCcy(); st.mode = 'price'; draw();
+          } }, h('span', { 'aria-hidden': 'true' }, KINDS[key].emoji), KINDS[key].short));
+        });
+        assetBox.appendChild(h('div', { 'class': 'stack' }, types, k === 'crypto' ? coin.el : field(k === 'other' ? 'Name' : 'Ticker', ticker)));
+        ticker.placeholder = K.ph;
+        ticker.setAttribute('autocapitalize', k === 'other' ? 'sentences' : 'characters');
+      }
+      qtyLabel.textContent = k === 'idx' ? 'Lots (1 lot = 100 shares)' : k === 'us' ? 'Number of shares' : k === 'crypto' ? 'Amount of coins' : 'Quantity (units, grams…)';
+      clear(qtyHint);
+      var a = asset(), own = st.side === 'sell' && !editing && a ? held.filter(function (r) { return r.ticker === a.key; })[0] : null;
+      if (own) {
+        qtyHint.appendChild(h('span', { 'class': 'hint' }, 'You own ' + qtyText(own.kind, own.shares, own.symbol)));
+        qtyHint.appendChild(h('button', { 'class': 'link-btn', type: 'button', onclick: function () { qty.value = numShow(own.lots, 8); calc(); } }, 'Sell all'));
+      }
+      clear(priceBox);
+      var usd = st.ccy === 'USD' && base !== 'USD';
+      if (k !== 'idx') {
+        var pills = h('div', { 'class': 'full row' });
+        pills.appendChild(seg([['price', 'Price each'], ['total', 'Total amount']], st.mode, function (v) { st.mode = v; price.value = ''; draw(); price.focus(); }));
+        if ((k === 'us' || k === 'crypto') && base !== 'USD') pills.appendChild(seg([[base, base], ['USD', 'USD']], usd ? 'USD' : base, function (v) { st.ccy = v; price.value = ''; draw(); price.focus(); }));
+        priceBox.appendChild(pills);
+      }
+      priceBox.appendChild(field((st.mode === 'total' ? 'Total amount without fees' : 'Price per ' + (k === 'idx' ? 'share' : K.unit)) + (k === 'us' || k === 'crypto' ? ' in ' + (usd ? 'USD' : base) : ''), price));
+      if (usd) { priceBox.appendChild(field(base + ' for 1 USD', fx)); needFx(); }
+      ownedBox.classList.toggle('hidden', st.side !== 'buy');
+      calc();
+    }
+    [qty, price, fx, fees].forEach(function (i) { i.addEventListener('input', calc); });
+    heldPick.addEventListener('change', function () { st.mode = 'price'; st.ccy = base !== 'USD' && assetKind(heldPick.value) === 'us' ? 'USD' : base; draw(); });
+    ticker.addEventListener('input', function () {
+      if (st.kind === 'other') return;
+      var p = ticker.selectionStart; ticker.value = ticker.value.toUpperCase(); try { ticker.setSelectionRange(p, p); } catch (e) { /* ignore */ }
+    });
+
+    function submit() {
+      err.textContent = '';
+      var a = asset(), n = numbers();
+      if (!a) { err.textContent = st.kind === 'crypto' ? 'Pick the coin from the list.' : 'Fill in what you ' + (st.side === 'buy' ? 'bought' : 'sold') + '.'; return; }
+      if (!(n.units > 0)) { err.textContent = 'Fill in how much you ' + (st.side === 'buy' ? 'bought' : 'sold') + '.'; return; }
+      if (!(n.each > 0)) { err.textContent = 'Fill in the ' + (st.mode === 'total' ? 'total amount.' : 'price.'); return; }
+      if (n.usd && !(n.rate > 0)) { err.textContent = 'Fill in how many ' + base + ' one dollar was.'; return; }
+      var t = { id: x.id, side: st.side, account_id: account.value, date: date.value, ticker: a.key, lots: numRaw(qty.value), fees: numRaw(fees.value), note: note.value, no_cash: st.side === 'buy' && owned.checked };
+      if (n.usd) { t.usd_price = n.each; t.fx = n.rate; } else t.price = n.each;
+      if (a.coin) t.coin = { id: a.coin.id, name: a.coin.name };
+      busy(btn, call('tradeSave', { trade: t })).then(function () {
+        Persist.set('fin.lastKind', a.kind);
+        m.close();
+        toast(st.side === 'buy' ? 'Buy saved' : 'Sale saved');
+        refreshAll();
+        var was = rows.filter(function (r) { return r.ticker === a.key; })[0];
+        if (st.side === 'buy' && a.kind !== 'other' && !(was && was.price != null)) (S.pricing || Promise.resolve()).then(function () { updatePrices(true); });
+      }).catch(function (y) { err.textContent = y.message; });
+    }
+    var m = openModal(editing ? 'Edit ' + (x.side === 'buy' ? 'buy' : 'sale') : fixed ? (x.side === 'buy' ? 'Buy more' : 'Sell') : 'Buy or sell', h('form', { 'class': 'stack', onsubmit: function (e) { e.preventDefault(); submit(); } },
+      editing || fixed || !held.length ? null : seg([['buy', 'Buy'], ['sell', 'Sell']], st.side, function (v) { st.side = v; st.mode = 'price'; price.value = ''; st.ccy = v === 'sell' && base !== 'USD' && kindNow() === 'us' ? 'USD' : defCcy(); draw(); }),
+      assetBox,
+      h('label', { 'class': 'field' }, qtyLabel, qty), qtyHint,
+      priceBox,
+      h('div', { 'class': 'form-grid' }, field('Fees in ' + base, fees), field('Date', date), field('Account', account), field('Note', note)),
+      ownedBox, summary, err,
+      h('div', { 'class': 'actions' },
         editing ? h('button', { 'class': 'btn btn-danger left', type: 'button', onclick: function () {
-          confirmDialog('Delete trade?', 'Delete this ' + x.side + ' of ' + x.ticker + '?', 'Delete').then(function (ok) {
+          confirmDialog('Delete this ' + (x.side === 'buy' ? 'buy' : 'sale') + '?', assetSymbol(x.ticker) + ', ' + fmtDate(x.date) + '. This can\'t be undone.', 'Delete').then(function (ok) {
             if (ok) call('tradeDelete', { id: x.id }).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
           });
         } }, 'Delete') : null,
         h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
-    calc();
+    if (kindNow() === 'us' && !fixed && st.side === 'sell') st.ccy = base !== 'USD' ? 'USD' : base;
+    draw();
   }
   function openDivForm(x, d) {
     var editing = !!(x && x.id);
+    var rows = holdingRows(d);
     x = Object.assign({ date: S.boot.today, ticker: '', net_amount: '', account_id: (brokerOptions(d)[0] || [''])[0], note: '' }, x || {});
     var date = input({ type: 'date', value: x.date });
-    var ticker = input({ value: x.ticker, maxlength: 10, placeholder: 'e.g. BBRI', 'data-autofocus': true });
-    var amount = numField(input({ inputmode: 'decimal', value: String(x.net_amount), placeholder: 'Amount received after tax' }));
+    var ticker = select(rows.slice().sort(function (a, b) { return b.open - a.open; }).map(function (r) { return [r.ticker, r.name ? r.name + ' (' + r.symbol + ')' : r.symbol]; }), x.ticker);
+    var amount = numField(input({ inputmode: 'decimal', value: String(x.net_amount), placeholder: 'Amount received after tax', 'data-autofocus': true }));
     var account = select(brokerOptions(d, x.account_id), x.account_id);
     var note = input({ value: x.note, maxlength: 500 });
     var err = errBox();
@@ -2406,7 +2742,7 @@
       busy(btn, call('divSave', { dividend: { id: x.id, date: date.value, ticker: ticker.value, net_amount: numRaw(amount.value), account_id: account.value, note: note.value } }))
         .then(function () { m.close(); toast('Dividend saved'); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
     } },
-      h('div', { 'class': 'form-grid' }, field('Ticker', ticker), field('Date', date), field('Net amount', amount), field('Brokerage account', account), h('div', { 'class': 'full' }, field('Note', note))),
+      h('div', { 'class': 'form-grid' }, field('From', ticker), field('Date', date), field('Amount received', amount), field('Account', account), h('div', { 'class': 'full' }, field('Note', note))),
       err, h('div', { 'class': 'actions' },
         editing ? h('button', { 'class': 'btn btn-danger left', type: 'button', onclick: function () {
           call('divDelete', { id: x.id }).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
@@ -2417,11 +2753,11 @@
     var price = numField(input({ inputmode: 'decimal', value: r.price == null ? '' : String(r.price), 'data-autofocus': true }), { decimals: 8 });
     var err = errBox();
     var btn = h('button', { 'class': 'btn btn-primary', type: 'submit' }, 'Save');
-    var m = openModal('Current price of ' + r.ticker, h('form', { 'class': 'stack', onsubmit: function (e) {
+    var m = openModal('Price of ' + (r.name || r.symbol), h('form', { 'class': 'stack', onsubmit: function (e) {
       e.preventDefault();
       busy(btn, call('priceSave', { ticker: r.ticker, price: numRaw(price.value) })).then(function () { m.close(); refreshAll(); }).catch(function (y) { err.textContent = y.message; });
-    } }, h('p', { 'class': 'muted small' }, 'Price per share. There are no live prices: update this whenever you want a fresh valuation.'),
-      field('Price', price), err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
+    } }, h('p', { 'class': 'muted small' }, r.kind === 'other' ? 'This has no automatic price. Update it whenever you want a fresh value.' : 'The next automatic update replaces this price if it finds one.'),
+      field('Price per ' + KINDS[r.kind].unit + ' in ' + settings().currency, price), err, h('div', { 'class': 'actions' }, h('button', { 'class': 'btn', type: 'button', onclick: function () { m.close(); } }, 'Cancel'), btn)));
   }
 
   // ---------- review queue ----------
@@ -2874,7 +3210,7 @@
       page.appendChild(h('div', { 'class': 'more-tiles' },
         tile('Budgets & goals', b.count ? (b.over ? b.over + ' over · ' : '') + moneyShort(b.left) + ' left this month' : 'Set a monthly limit', 'target', 'blue', b.over ? 'bad' : 'blue', function () { go('plan'); }),
         tile('Recurring', r.count ? r.count + ' active · ' + moneyShort(r.monthly) + ' / month' : 'Bills and salary', 'repeat', 'amber', 'amber', function () { go('recurring'); }),
-        tile('Investments', inv.has && inv.pct != null ? (inv.pct > 0 ? '+' : '') + plain(inv.pct, 1) + '% unrealized' : 'Stocks and dividends', 'chart', 'green', inv.pct > 0 ? 'good' : inv.pct < 0 ? 'bad' : '', function () { go('invest'); }),
+        tile('Investments', inv.has && inv.pct != null ? (inv.pct > 0 ? '+' : '') + plain(inv.pct, 1) + '% profit/loss' : 'Stocks, ETFs, crypto', 'chart', 'green', inv.pct > 0 ? 'good' : inv.pct < 0 ? 'bad' : '', function () { go('invest'); }),
         tile('Insights', 'Charts and trends', 'pulse', 'blue', '', function () { S.month = null; go('insights'); }),
         tile('Categories', d.categories + ' categor' + (d.categories === 1 ? 'y' : 'ies'), 'grid', 'navy', '', function () { S.settingsFocus = 'Categories'; go('settings'); })));
 
