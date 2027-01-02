@@ -76,7 +76,7 @@
     }, function (e) { if (timer) clearTimeout(timer); throw e; });
   }
 
-  var MUTATIONS = { txSave: 1, txDelete: 1, importSave: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
+  var MUTATIONS = { txSave: 1, txDelete: 1, txUndo: 1, importSave: 1, accSave: 1, accArchive: 1, catSave: 1, ruleDelete: 1, budgetSave: 1, budgetDelete: 1,
     goalSave: 1, goalDelete: 1, recSave: 1, recDelete: 1, recPost: 1, recSkip: 1, tradeSave: 1, tradeDelete: 1,
     divSave: 1, divDelete: 1, priceSave: 1, settingsSave: 1, reviewDismiss: 1 };
 
@@ -141,7 +141,7 @@
   function viewQuery() {
     if (!S.boot) return null;
     switch (S.view) {
-      case 'dashboard': { var month = S.month || S.boot.today.slice(0, 7); return { key: cacheKey('dashboard', { month: month }), method: 'dashboard', args: { month: month } }; }
+      case 'dashboard': case 'insights': { var month = (S.view === 'insights' && S.month) || S.boot.today.slice(0, 7); return { key: cacheKey('dashboard', { month: month }), method: 'dashboard', args: { month: month } }; }
       case 'transactions': return { key: cacheKey('txList', S.filters), method: 'txList', args: { filters: S.filters } };
       case 'plan': return { key: 'planList', method: 'planList', args: {} };
       case 'recurring': return { key: 'recList', method: 'recList', args: {} };
@@ -271,11 +271,23 @@
     if (btn) btn.disabled = true;
     return promise.then(function (v) { if (btn) btn.disabled = false; return v; }, function (e) { if (btn) btn.disabled = false; throw e; });
   }
-  function toast(msg) {
-    var t = $('#toast');
-    t.textContent = msg;
+  /** action: { label, fn } adds a button and keeps the message up longer. */
+  function toast(msg, action) {
+    var t = clear($('#toast'));
     clearTimeout(S.toastTimer);
-    S.toastTimer = setTimeout(function () { t.textContent = ''; }, 3200);
+    t.appendChild(document.createTextNode(msg));
+    t.classList.toggle('has-action', !!action);
+    if (action) t.appendChild(h('button', { type: 'button', onclick: function () { hideToast(); action.fn(); } }, action.label));
+    S.toastTimer = setTimeout(hideToast, action ? 8000 : 3200);
+  }
+  function hideToast() { clearTimeout(S.toastTimer); clear($('#toast')).classList.remove('has-action'); }
+  /** "Saved" / "Deleted" with an Undo button. token comes from the server; without one it is a plain message. */
+  function undoToast(msg, token) {
+    if (!token) { toast(msg); return; }
+    toast(msg, { label: 'Undo', fn: function () {
+      toast('Undoing…');
+      call('txUndo', { token: token }).then(function () { toast('Undone'); refreshAll(); }).catch(function (e) { if (e.code !== 'AUTH') toast(e.message); });
+    } });
   }
   function debounce(fn, ms) {
     var t;
@@ -335,6 +347,7 @@
     backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop) close(); });
     function onKey(e) { if (e.key === 'Escape' && S.modals[S.modals.length - 1] === api) close(); }
     document.addEventListener('keydown', onKey);
+    hideToast(); // it would cover the form's buttons
     document.body.appendChild(backdrop);
     var api = { close: close, el: dialog };
     S.modals.push(api);
@@ -476,7 +489,12 @@
     var list = accounts(true).filter(function (a) { return !a.archived || a.id === current; }).map(function (a) { return [a.id, a.name]; });
     return blankLabel ? [['', blankLabel]].concat(list) : list;
   }
-  function defaultAccount() {
+  /** Learned add-form shortcuts (see Ledger.addHabits). Empty for data saved by an older version. */
+  function habits() { return Object.assign({ lastAccount: {}, cats: {}, again: [] }, S.boot.habits || {}); }
+  /** The account last used for this type, else the first one. */
+  function defaultAccount(type) {
+    var last = habits().lastAccount[type || 'expense'];
+    if (last && accounts().some(function (x) { return x.id === last; })) return last;
     var a = accounts().filter(function (x) { return x.type !== 'brokerage'; })[0] || accounts()[0];
     return a ? a.id : '';
   }
@@ -509,6 +527,7 @@
     S.boot = null;
     S.redraw = null;
     closeAllModals();
+    hideToast(); // an Undo must not be left for the next person
     Charts.hideTip();
     showLogin(message);
   }
@@ -785,6 +804,7 @@
   // ---------- app shell & navigation ----------
   var VIEWS = {
     dashboard: { title: 'Home', render: renderDashboard },
+    insights: { title: 'Insights', render: renderInsights },
     transactions: { title: 'Activity', render: renderTransactions },
     accounts: { title: 'Accounts', render: renderAccounts },
     account: { title: 'Account', render: renderAccountDetail },
@@ -795,10 +815,10 @@
     settings: { title: 'Settings', render: renderSettings },
     more: { title: 'More', render: renderMore }
   };
-  var NAV = [['dashboard', 'Home', 'home'], ['transactions', 'Activity', 'list'], ['accounts', 'Accounts', 'wallet'],
+  var NAV = [['dashboard', 'Home', 'home'], ['insights', 'Insights', 'pulse'], ['transactions', 'Activity', 'list'], ['accounts', 'Accounts', 'wallet'],
     ['plan', 'Budgets & goals', 'target'], ['recurring', 'Recurring', 'repeat'], ['invest', 'Investments', 'chart'],
     ['review', 'Review queue', 'inbox'], ['settings', 'Settings', 'gear']];
-  var MORE = ['plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
+  var MORE = ['insights', 'plan', 'recurring', 'invest', 'review', 'settings']; // phone "More" menu
   // Email import is switched off in the app for now (server code stays). Set to true to bring back
   // the Review queue, its banner and the Email import settings card.
   var EMAIL_IMPORT = false;
@@ -959,6 +979,7 @@
   function banner(text, actions) {
     return h('div', { 'class': 'banner' }, h('span', null, text), actions ? h('div', { 'class': 'row' }, actions) : null);
   }
+  /** A due recurring item with Record and Skip (Recurring screen). */
   function reminderBanner(r) {
     var when = r.status === 'overdue' ? 'overdue by ' + (-r.days) + ' day' + (r.days === -1 ? '' : 's') : r.status === 'today' ? 'due today' : 'due in ' + r.days + ' day' + (r.days === 1 ? '' : 's');
     return banner('⏰ ' + r.name + ' — ' + money(r.amount) + ' ' + when + ' (' + fmtDate(r.next_due) + ')', [
@@ -967,40 +988,120 @@
     ]);
   }
 
+  /** "± Rp 1,2 jt": a rounded amount. Exact remaining budgets tempt people to spend up to the last rupiah. */
+  function roughly(n) {
+    if (!(n > 0)) return 0;
+    var step = Math.pow(10, Math.max(0, Math.floor(Math.log(n) / Math.LN10) - 1));
+    return Math.floor(n / step) * step;
+  }
+
+  /** Main card on Home: what is left of this month's budgets, or the total balance. */
+  function homeHero(d) {
+    var limit = d.budgets.reduce(function (s, b) { return s + b.limit; }, 0);
+    var spent = d.budgets.reduce(function (s, b) { return s + b.spent; }, 0);
+    var key = 'fin.hero.' + S.boot.profile.id;
+    var canLeft = limit > 0;
+    var box = h('div', { 'class': 'hero home-hero' });
+    function draw() {
+      var left = canLeft && Persist.get(key) !== 'total';
+      clear(box);
+      var tab = function (label, on, v) {
+        return h('button', { type: 'button', 'aria-pressed': String(on), onclick: function () { Persist.set(key, v); draw(); } }, label);
+      };
+      box.appendChild(h('div', { 'class': 'h-top' },
+        canLeft ? h('div', { 'class': 'h-tabs', role: 'group', 'aria-label': 'Main number' }, tab('Left to spend', left, 'left'), tab('Total balance', !left, 'total'))
+          : h('span', { 'class': 'h-label' }, 'Total balance'),
+        h('span', { 'class': 'h-label' }, left ? MONTHS_LONG[+d.month.slice(5, 7) - 1] : d.accounts.length + ' account' + (d.accounts.length === 1 ? '' : 's'))));
+      if (left) {
+        var p = d.month.split('-'), days = new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate(), day = +d.today.slice(8, 10);
+        var rest = limit - spent, daysLeft = days - day + 1;
+        var used = spent / limit * 100, time = day / days * 100;
+        var pace = rest < 0 ? 'Over budget' : used > time + 5 ? 'Faster than planned' : used < time - 5 ? 'Under budget' : 'On pace';
+        var perDay = roughly(rest / daysLeft);
+        box.appendChild(h('div', { 'class': 'h-value' }, rest < 0 ? moneyShort(-rest) + ' over' : '± ' + moneyShort(roughly(rest))));
+        box.appendChild(h('div', { 'class': 'pace' + (rest < 0 ? ' over' : ''), role: 'img', 'aria-label': pct(used) + ' of budget used, ' + pct(time) + ' of the month gone' },
+          h('i', { style: 'width:' + Math.min(100, used).toFixed(1) + '%' }), h('u', { style: 'left:' + Math.min(99, time).toFixed(1) + '%' })));
+        box.appendChild(h('div', { 'class': 'h-foot spread' },
+          h('span', null, pace + (perDay > 0 ? ' · about ' + moneyShort(perDay) + ' a day' : '')),
+          h('span', null, daysLeft === 1 ? 'Last day' : daysLeft + ' days left')));
+      } else {
+        box.appendChild(h('div', { 'class': 'h-value' }, money(d.accounts.reduce(function (s, a) { return s + a.balance; }, 0))));
+        box.appendChild(h('div', { 'class': 'h-split' },
+          h('div', { 'class': 'h-cell' }, h('span', null, 'Income'), h('span', null, money(d.thisMonth.income))),
+          h('div', { 'class': 'h-cell' }, h('span', null, 'Spent'), h('span', null, money(d.thisMonth.expense)))));
+        box.appendChild(h('div', { 'class': 'h-foot' }, deltaText(d.thisMonth.expense, d.prevToDate.expense, 'vs same day last month') +
+          (d.invest.cost > 0 ? ' · Holdings ' + money(d.invest.missingPrices ? d.invest.cost : d.invest.marketValue) : '')));
+      }
+    }
+    draw();
+    return box;
+  }
+
+  /** Bills that are due and budgets near or over their limit. Null when there is nothing to do. */
+  function attentionCard(d) {
+    var rows = [];
+    var row = function (ic, cls, title, sub, label, btnCls, fn) {
+      rows.push(h('div', { 'class': 'att-row' }, h('span', { 'class': 'att-ico ' + cls, 'aria-hidden': 'true' }, icon(ic)),
+        h('span', { 'class': 'att-main' }, h('span', { 'class': 'm' }, title), h('span', { 'class': 'meta' }, sub)),
+        h('button', { 'class': 'btn ' + btnCls, type: 'button', 'aria-label': label + ' ' + title, onclick: fn }, label)));
+    };
+    if (EMAIL_IMPORT && d.reviewPending) row('inbox', '', 'Imported items', d.reviewPending + ' waiting for review', 'Review', '', function () { go('review'); });
+    d.reminders.forEach(function (r) {
+      var when = r.status === 'overdue' ? 'overdue by ' + (-r.days) + ' day' + (r.days === -1 ? '' : 's') : r.status === 'today' ? 'due today' : r.days === 1 ? 'due tomorrow' : 'due in ' + r.days + ' days';
+      row('repeat', r.status === 'overdue' ? 'warn' : '', r.name, money(r.amount) + ' · ' + when, 'Record', 'btn-primary', function () { openRecPost(r); });
+    });
+    d.budgets.filter(function (b) { return b.level !== 'ok'; }).sort(function (a, b) { return b.pct - a.pct; }).forEach(function (b) {
+      row('target', 'warn', b.category, b.remaining < 0 ? money(-b.remaining) + ' over budget' : pct(b.pct) + ' of budget used', 'View', '', function () { go('plan'); });
+    });
+    if (!rows.length) return null;
+    var box = h('div', { 'class': 'att' }, rows.slice(0, 4));
+    if (rows.length > 4) {
+      var more = h('button', { 'class': 'link-btn att-more', type: 'button', onclick: function () {
+        box.removeChild(more);
+        rows.slice(4).forEach(function (r) { box.appendChild(r); });
+      } }, 'Show ' + (rows.length - 4) + ' more');
+      box.appendChild(more);
+    }
+    return h('section', null, h('div', { 'class': 'sect-head' }, h('h2', null, 'Needs attention')), box);
+  }
+
   function renderDashboard(el, alive) {
-    var month = S.month || S.boot.today.slice(0, 7);
+    var month = S.boot.today.slice(0, 7);
     return withCache(cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }, el, alive, function (d) {
       if (!alive()) return;
       clear(el);
       S.boot.reviewPending = d.reviewPending;
       updateBadges();
+      var week = (d.last7 || []).reduce(function (s, x) { return s + x.amount; }, 0);
+      el.appendChild(h('div', { 'class': 'dash-b' },
+        homeHero(d),
+        attentionCard(d),
+        h('section', null,
+          h('div', { 'class': 'sect-head' }, h('h2', null, 'Recent'), d.recent.length ? h('button', { 'class': 'link-btn', type: 'button', onclick: function () { go('transactions'); } }, 'See all ›') : null),
+          d.recent.length ? txItems(d.recent) : empty('No transactions yet. Tap + to add your first one.')),
+        d.recent.length ? h('button', { 'class': 'more-row ins-link', type: 'button', onclick: function () { S.month = null; go('insights'); } },
+          icon('chart'), h('span', { 'class': 'mr-title' }, 'Insights'), h('span', { 'class': 'mr-value' }, money(week) + ' in 7 days'), h('span', { 'class': 'mr-chev', 'aria-hidden': 'true' }, '›')) : null));
+    });
+  }
 
-      var total = d.accounts.reduce(function (s, a) { return s + a.balance; }, 0);
-      var base = d.isCurrent ? d.prevToDate.expense : d.prevMonth.expense;
+  // ---------- insights (charts, month by month) ----------
+  function renderInsights(el, alive) {
+    var month = S.month || S.boot.today.slice(0, 7);
+    return withCache(cacheKey('dashboard', { month: month }), function () { return call('dashboard', { month: month }); }, el, alive, function (d) {
+      if (!alive()) return;
+      clear(el);
       var top = h('div', { 'class': 'dash-b' });
       top.appendChild(h('div', { 'class': 'hero' },
         h('div', { 'class': 'h-top' },
-          h('span', { 'class': 'h-label' }, 'Total balance · ' + d.accounts.length + ' account' + (d.accounts.length === 1 ? '' : 's')),
+          h('span', { 'class': 'h-label' }, 'Spent'),
           h('span', { 'class': 'pill-nav' },
-            h('button', { type: 'button', 'aria-label': 'Previous month', onclick: function () { S.month = shiftMonth(d.month, -1); go('dashboard'); } }, '‹'),
+            h('button', { type: 'button', 'aria-label': 'Previous month', onclick: function () { S.month = shiftMonth(d.month, -1); go('insights'); } }, '‹'),
             MONTHS[+d.month.slice(5, 7) - 1] + ' ' + d.month.slice(0, 4),
-            h('button', { type: 'button', 'aria-label': 'Next month', disabled: d.isCurrent, onclick: function () { S.month = shiftMonth(d.month, 1); go('dashboard'); } }, '›'),
-            d.isCurrent ? null : h('button', { 'class': 'wide', type: 'button', onclick: function () { S.month = null; go('dashboard'); } }, 'Now'))),
-        h('div', { 'class': 'h-value' }, money(total)),
-        h('div', { 'class': 'h-split' },
-          h('div', { 'class': 'h-cell' }, h('span', null, 'Income'), h('span', null, money(d.thisMonth.income))),
-          h('div', { 'class': 'h-cell' }, h('span', null, 'Spent'), h('span', null, money(d.thisMonth.expense)))),
-        h('div', { 'class': 'h-foot' }, deltaText(d.thisMonth.expense, base, d.isCurrent ? 'vs same day last month' : 'vs previous month') +
-          (d.invest.cost > 0 ? ' · Holdings ' + money(d.invest.missingPrices ? d.invest.cost : d.invest.marketValue) : ''))));
-
-      var qa = function (label, ic, cls, fn) {
-        return h('button', { 'class': 'qa-tile ' + (cls || ''), type: 'button', onclick: fn }, h('span', { 'class': 'qa-ico' }, icon(ic)), label);
-      };
-      top.appendChild(h('div', { 'class': 'qa-tiles' },
-        qa('Expense', 'out', 'primary', function () { openTxForm({ type: 'expense' }); }),
-        qa('Income', 'in', '', function () { openTxForm({ type: 'income' }); }),
-        qa('Transfer', 'swap', '', function () { openTxForm({ type: 'transfer' }); }),
-        qa('Paste', 'paste', '', openPaste)));
+            h('button', { type: 'button', 'aria-label': 'Next month', disabled: d.isCurrent, onclick: function () { S.month = shiftMonth(d.month, 1); go('insights'); } }, '›'),
+            d.isCurrent ? null : h('button', { 'class': 'wide', type: 'button', onclick: function () { S.month = null; go('insights'); } }, 'Now'))),
+        h('div', { 'class': 'h-value' }, money(d.thisMonth.expense)),
+        h('div', { 'class': 'h-foot' }, deltaText(d.thisMonth.expense, d.isCurrent ? d.prevToDate.expense : d.prevMonth.expense, d.isCurrent ? 'vs same day last month' : 'vs previous month') +
+          ' · Income ' + money(d.thisMonth.income))));
 
       if (d.last7 && d.last7.length) {
         var wmax = Math.max.apply(null, d.last7.map(function (x) { return x.amount; }).concat([1]));
@@ -1018,21 +1119,7 @@
           bars));
       }
 
-      if (d.recent && d.recent.length) {
-        top.appendChild(h('div', null,
-          h('div', { 'class': 'sect-head' }, h('h2', null, 'Recent'), h('button', { 'class': 'link-btn', type: 'button', onclick: function () { go('transactions'); } }, 'See all ›')),
-          txItems(d.recent)));
-      }
       el.appendChild(top);
-
-      var alerts = h('div', { 'class': 'stack', style: 'margin-bottom:16px' });
-      if (EMAIL_IMPORT && d.reviewPending) alerts.appendChild(banner('✉ ' + d.reviewPending + ' imported item' + (d.reviewPending === 1 ? '' : 's') + ' waiting for review',
-        h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { go('review'); } }, 'Review')));
-      d.reminders.forEach(function (r) { alerts.appendChild(reminderBanner(r)); });
-      d.budgets.filter(function (b) { return b.level !== 'ok'; }).forEach(function (b) {
-        alerts.appendChild(h('div', { 'class': 'banner' }, h('span', null, statusChip(b.level), ' ', b.category + ': ' + money(b.spent) + ' of ' + money(b.limit) + ' (' + pct(b.pct) + ')')));
-      });
-      if (alerts.childNodes.length) el.appendChild(alerts);
 
       var grid = h('div', { 'class': 'grid' });
       var lineCard = card('Spending pace', 'Cumulative, this month vs last', 'span-8');
@@ -1044,24 +1131,6 @@
       var wkCard = card('Weekly spending', 'Last 12 weeks', 'span-6');
       var wkBox = h('div'); wkCard.appendChild(wkBox); grid.appendChild(wkCard);
 
-      var accCard = card('Accounts', null, 'span-4');
-      var accList = h('div', { 'class': 'list' });
-      d.accounts.forEach(function (a) {
-        accList.appendChild(h('div', { 'class': 'list-item' }, h('div', null, h('div', { 'class': 'title' }, a.name), h('div', { 'class': 'meta' }, acctTypeLabel(a.type))), h('div', { 'class': 'num' }, money(a.balance))));
-      });
-      if (!d.accounts.length) accList.appendChild(empty('No accounts yet.'));
-      accCard.appendChild(accList);
-      grid.appendChild(accCard);
-
-      var budCard = card('Budgets', fmtMonth(d.month), 'span-4');
-      if (!d.budgets.length) budCard.appendChild(h('div', { 'class': 'empty' }, 'No budgets yet. ', h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { go('plan'); } }, 'Set one')));
-      d.budgets.slice(0, 6).forEach(function (b) { budCard.appendChild(budgetRow(b)); });
-      grid.appendChild(budCard);
-
-      var goalCard = card('Savings goals', null, 'span-4');
-      if (!d.goals.length) goalCard.appendChild(h('div', { 'class': 'empty' }, 'No goals yet. ', h('button', { 'class': 'btn btn-sm', type: 'button', onclick: function () { go('plan'); } }, 'Add one')));
-      d.goals.forEach(function (g) { goalCard.appendChild(goalRow(g)); });
-      grid.appendChild(goalCard);
       el.appendChild(grid);
 
       function draw() {
@@ -1144,13 +1213,11 @@
     if (!w.length) return '•';
     return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
   }
+  function dayBefore(iso) { var p = iso.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] - 1)).toISOString().slice(0, 10); }
   function dayLabel(iso) {
     var today = S.boot.today;
     if (iso === today) return 'Today';
-    var p = today.split('-');
-    var y = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] - 1));
-    var yIso = y.getUTCFullYear() + '-' + ('0' + (y.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + y.getUTCDate()).slice(-2);
-    if (iso === yIso) return 'Yesterday, ' + shortDate(iso);
+    if (iso === dayBefore(today)) return 'Yesterday, ' + shortDate(iso);
     return iso.slice(0, 4) === today.slice(0, 4) ? shortDate(iso) : fmtDate(iso);
   }
   function txItem(t) {
@@ -1272,7 +1339,7 @@
     var editing = !!(tx && tx.id);
     if (!accounts().length && !editing) { toast('Add an account first.'); go('accounts'); return; }
     if (!editing && !opts.source && !opts.reviewId && !opts.full && (!tx || tx.type !== 'adjustment')) { openQuickAdd(tx || {}); return; }
-    var t = Object.assign({ type: 'expense', date: S.boot.today, account_id: defaultAccount(), to_account_id: '', amount: '', category: '', merchant: '', note: '' }, tx || {});
+    var t = Object.assign({ type: 'expense', date: S.boot.today, account_id: defaultAccount(tx && tx.type), to_account_id: '', amount: '', category: '', merchant: '', note: '' }, tx || {});
     var state = { type: t.type, autoCat: false, accountTouched: editing || !!(tx && tx.account_id) };
     var err = errBox();
     var amount = numField(input({ inputmode: 'decimal', autocomplete: 'off', placeholder: 'e.g. 50.000 or 50rb', value: t.amount === '' || t.amount == null ? '' : String(t.amount), 'data-autofocus': true }));
@@ -1374,7 +1441,7 @@
       busy(saveBtn, call('txSave', { tx: payload(), force: force, reviewId: opts.reviewId })).then(function (res) {
         if (!res.saved && res.duplicates) { showDups(res.duplicates, true); return; }
         m.close();
-        toast('Saved');
+        undoToast('Saved', res.undo);
         if (opts.onSaved) opts.onSaved();
         refreshAll();
       }).catch(function (e) { err.textContent = e.message; });
@@ -1389,16 +1456,16 @@
           h('button', { 'class': 'btn btn-sm btn-primary', type: 'button', onclick: function () { save(true); } }, 'Save anyway')) : null));
     }
     function doDelete() {
-      confirmDialog('Delete transaction?', 'This removes it from your sheet. It cannot be undone.', 'Delete').then(function (ok) {
+      confirmDialog('Delete transaction?', 'This removes it from your sheet. You can undo it right after.', 'Delete').then(function (ok) {
         if (!ok) return;
-        call('txDelete', { id: t.id }).then(function () { m.close(); toast('Deleted'); refreshAll(); }).catch(function (e) { err.textContent = e.message; });
+        call('txDelete', { id: t.id }).then(function (res) { m.close(); undoToast('Deleted', res.undo); refreshAll(); }).catch(function (e) { err.textContent = e.message; });
       });
     }
   }
 
   /** Quick add (new expense, income or transfer): keypad, category tiles, quick amounts. */
   function openQuickAdd(tx) {
-    var t = Object.assign({ type: 'expense', date: S.boot.today, account_id: defaultAccount(), to_account_id: '', amount: '', category: '', merchant: '' }, tx || {});
+    var t = Object.assign({ type: 'expense', date: S.boot.today, account_id: defaultAccount(tx && tx.type), to_account_id: '', amount: '', category: '', merchant: '' }, tx || {});
     var st = { type: t.type, category: t.category || '', digits: t.amount ? String(Math.round(Math.abs(Number(t.amount)) || 0) || '') : '',
       showAll: false, autoCat: false, accountTouched: !!(tx && tx.account_id) };
     var MAX_DIGITS = 13;
@@ -1419,7 +1486,22 @@
     var account = select(accountOptions(t.account_id), t.account_id, { 'class': 'qa-pill', 'aria-label': 'Account' });
     var toAccount = select(accountOptions(t.to_account_id, 'To account'), t.to_account_id, { 'class': 'qa-pill', 'aria-label': 'To account' });
     var arrow = h('span', { 'aria-hidden': 'true' }, '→');
-    var date = h('input', { 'class': 'qa-pill', type: 'date', value: t.date, required: true, 'aria-label': 'Date' });
+    // Today / Yesterday / Pick date. The date input lies invisibly over the last pill, so a tap opens the phone's own picker.
+    var date = h('input', { type: 'date', value: t.date, required: true, 'aria-label': 'Pick date', onclick: function () { try { date.showPicker(); } catch (e) { /* opens by itself */ } } });
+    var yesterday = dayBefore(S.boot.today);
+    var dToday = h('button', { 'class': 'qa-pill', type: 'button', onclick: function () { date.value = S.boot.today; paintDate(); } }, 'Today');
+    var dYest = h('button', { 'class': 'qa-pill', type: 'button', onclick: function () { date.value = yesterday; paintDate(); } }, 'Yesterday');
+    var dText = h('span', null);
+    var dPick = h('label', { 'class': 'qa-pill qa-dpick' }, dText, date);
+    function paintDate() {
+      if (!date.value) date.value = S.boot.today;
+      var other = date.value !== S.boot.today && date.value !== yesterday;
+      dToday.setAttribute('aria-pressed', String(date.value === S.boot.today));
+      dYest.setAttribute('aria-pressed', String(date.value === yesterday));
+      dPick.classList.toggle('on', other);
+      dText.textContent = other ? (date.value.slice(0, 4) === S.boot.today.slice(0, 4) ? shortDate(date.value) : fmtDate(date.value)) : 'Pick date';
+    }
+    date.addEventListener('change', paintDate);
     var merchant = input({ value: t.merchant, maxlength: 100, autocomplete: 'off', placeholder: 'Merchant or payee', 'aria-label': 'Merchant or payee' });
     var cats = h('div', { 'class': 'qa-cats', role: 'group', 'aria-label': 'Category' });
     var saveBtn = h('button', { 'class': 'qa-save', type: 'submit' }, 'Save');
@@ -1430,14 +1512,40 @@
 
     var TYPES = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
     var tabs = TYPES.map(function (x) {
-      return h('button', { type: 'button', onclick: function () { st.type = x[0]; sync(); } }, x[1]);
+      return h('button', { type: 'button', onclick: function () {
+        st.type = x[0];
+        if (!st.accountTouched) account.value = defaultAccount(st.type);
+        sync();
+      } }, x[1]);
     });
+    // Repeat purchases: one tap fills in everything, the amount can still be changed.
+    var again = habits().again.filter(function (g) {
+      return accounts().some(function (a) { return a.id === g.account_id; }) &&
+        S.boot.categories.some(function (c) { return c.name === g.category && c.kind === 'expense' && !c.archived; });
+    });
+    var againBox = h('div', { 'class': 'qa-again', role: 'group', 'aria-label': 'Add again' }, again.map(function (g) {
+      return h('button', { type: 'button', onclick: function () {
+        merchant.value = g.merchant;
+        st.category = g.category;
+        st.autoCat = false;
+        account.value = g.account_id;
+        st.accountTouched = true;
+        st.repeat = g.merchant;
+        err.textContent = '';
+        setDigits(Math.round(g.amount));
+        drawCats();
+      } }, h('span', null, g.merchant), h('span', { 'class': 'num' }, money(g.amount)));
+    }));
     function drawCats() {
       clear(cats);
       if (st.type === 'transfer') { cats.classList.add('hidden'); return; }
       cats.classList.remove('hidden');
       var kind = st.type === 'income' ? 'income' : 'expense';
-      var list = S.boot.categories.filter(function (c) { return c.kind === kind && (!c.archived || c.name === st.category); }).map(function (c) { return c.name; });
+      var used = habits().cats;
+      var list = S.boot.categories.filter(function (c) { return c.kind === kind && (!c.archived || c.name === st.category); })
+        .map(function (c, i) { return { name: c.name, i: i, n: used[c.name] || 0 }; })
+        .sort(function (a, b) { return b.n - a.n || a.i - b.i; }) // most used first
+        .map(function (c) { return c.name; });
       if (st.category && list.indexOf(st.category) < 0) st.category = '';
       var shown = list;
       if (!st.showAll && list.length > 8) {
@@ -1461,6 +1569,10 @@
       toAccount.classList.toggle('hidden', !tr);
       arrow.classList.toggle('hidden', !tr);
       qaFeeBox.classList.toggle('hidden', !tr);
+      var showAgain = st.type === 'expense' && again.length > 0;
+      againBox.classList.toggle('hidden', !showAgain);
+      form.classList.toggle('with-again', showAgain);
+      quick.classList.toggle('hidden', showAgain); // the repeat chips take the place of +10rb ... +500rb
       merchant.placeholder = st.type === 'income' ? 'Payer' : tr ? 'Note (optional)' : 'Merchant or payee';
       merchant.setAttribute('aria-label', merchant.placeholder);
       hint.textContent = tr ? 'Transfers are not counted as spending. An admin fee is.' : '';
@@ -1499,9 +1611,9 @@
         qaBal,
         amount,
         qaFeeBox,
-        h('div', { 'class': 'qa-row' }, date),
+        h('div', { 'class': 'qa-row' }, dToday, dYest, dPick),
         hint),
-      h('div', { 'class': 'qa-body' }, cats, merchant, quick, keys, dupBox),
+      h('div', { 'class': 'qa-body' }, againBox, cats, merchant, quick, keys, dupBox),
       h('div', { 'class': 'qa-foot' }, err, saveBtn,
         h('button', { 'class': 'link-btn', type: 'button', onclick: function () {
           m.close();
@@ -1509,6 +1621,7 @@
         } }, 'More options (note, adjustment)')));
     var m = openModal('Add transaction', form, { cls: 'quick', bare: true });
     paintAmount();
+    paintDate();
     sync();
 
     function payload() {
@@ -1521,10 +1634,10 @@
       err.textContent = '';
       if (!st.digits) { err.textContent = 'Enter an amount.'; return; }
       if (st.type !== 'transfer' && !st.category) { err.textContent = 'Pick a category.'; return; }
-      busy(saveBtn, call('txSave', { tx: payload(), force: force })).then(function (res) {
+      busy(saveBtn, call('txSave', { tx: payload(), force: force, repeat: !!st.repeat && st.repeat === merchant.value })).then(function (res) {
         if (!res.saved && res.duplicates) { showDups(res.duplicates); return; }
         m.close();
-        toast('Saved');
+        undoToast('Saved ' + (st.type === 'transfer' ? 'transfer' : merchant.value.trim() || st.category) + ' · ' + money(Number(st.digits)), res.undo);
         refreshAll();
       }).catch(function (e) { err.textContent = e.message; });
     }
@@ -1994,7 +2107,7 @@
       if (!alive()) return;
       clear(el);
       el.appendChild(h('div', { 'class': 'spread', style: 'margin-bottom:14px' },
-        h('p', { 'class': 'muted', style: 'margin:0' }, 'Bills, subscriptions and salary. You get a reminder on the dashboard; nothing is recorded until you press Record.'),
+        h('p', { 'class': 'muted', style: 'margin:0' }, 'Bills, subscriptions and salary. You get a reminder on Home; nothing is recorded until you press Record.'),
         h('button', { 'class': 'btn btn-primary', type: 'button', onclick: function () { openRecForm(); } }, '+ Add recurring')));
       if (d.reminders.length) {
         var st = h('div', { 'class': 'stack', style: 'margin-bottom:16px' });
@@ -2696,6 +2809,7 @@
         tile('Budgets & goals', b.count ? (b.over ? b.over + ' over · ' : '') + moneyShort(b.left) + ' left this month' : 'Set a monthly limit', 'target', 'blue', b.over ? 'bad' : 'blue', function () { go('plan'); }),
         tile('Recurring', r.count ? r.count + ' active · ' + moneyShort(r.monthly) + ' / month' : 'Bills and salary', 'repeat', 'amber', 'amber', function () { go('recurring'); }),
         tile('Investments', inv.has && inv.pct != null ? (inv.pct > 0 ? '+' : '') + plain(inv.pct, 1) + '% unrealized' : 'Stocks and dividends', 'chart', 'green', inv.pct > 0 ? 'good' : inv.pct < 0 ? 'bad' : '', function () { go('invest'); }),
+        tile('Insights', 'Charts and trends', 'pulse', 'blue', '', function () { S.month = null; go('insights'); }),
         tile('Categories', d.categories + ' categor' + (d.categories === 1 ? 'y' : 'ies'), 'grid', 'navy', '', function () { S.settingsFocus = 'Categories'; go('settings'); })));
 
       var row = function (title, value, ic, focus) {
