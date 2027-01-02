@@ -40,7 +40,7 @@
     };
   })();
 
-  var S = { boot: null, view: 'dashboard', month: null, filters: {}, filtersOpen: false, redraw: null, modals: [], navToken: null, idleTimer: null, signingOut: false };
+  var S = { boot: null, view: 'dashboard', month: null, filters: {}, filtersOpen: false, redraw: null, modals: [], navToken: null, trail: [], lockBack: false, accountId: '', idleTimer: null, signingOut: false };
   var IDLE_MS = 30 * 60 * 1000;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -335,6 +335,62 @@
     return svg;
   }
 
+  // ---------- phone back button / gesture ----------
+  // <back-stack>
+  /**
+   * Keeps one browser history entry per thing that Back can close or leave, so the phone's Back does
+   * that instead of closing the app. With nothing left to go back to, Back closes the app as usual.
+   *   depth(): how many such things there are now.   pop(): close or leave the topmost one.
+   * Call the returned function after anything that may have changed depth().
+   */
+  function backStack(win, depth, pop) {
+    var hist = win.history, at = 0, moving = null, queued = false;
+    function read() { var s = hist.state; return (s && s.finBack) || 0; }
+    function settle() {
+      queued = false;
+      if (moving) return; // continues when the browser has finished going back
+      var want = depth();
+      while (at < want) hist.pushState({ finBack: ++at }, '');
+      if (at > want) {
+        moving = win.setTimeout(arrived, 600); // in case the browser never reports back
+        hist.go(want - at);
+      }
+    }
+    function arrived() { win.clearTimeout(moving); moving = null; at = read(); settle(); }
+    function sync() { if (!queued) { queued = true; win.setTimeout(settle, 0); } }
+    win.addEventListener('popstate', function () {
+      if (moving) { arrived(); return; }
+      at = read();
+      for (var n = depth() - at; n > 0; n--) pop();
+      sync();
+    });
+    try { hist.scrollRestoration = 'manual'; } catch (e) { /* the app restores the scroll itself */ }
+    at = read(); // after a reload the old entries are still there
+    return sync;
+  }
+  // </back-stack>
+  /** Form on top first, then the previous screen; on the PIN screens, back to the profiles. */
+  var syncBack = IS_GAS ? function () {} : backStack(window,
+    function () { return S.boot ? S.modals.length + S.trail.length : S.lockBack ? 1 : 0; },
+    function () {
+      if (!S.boot) { showLogin(); return; }
+      if (S.modals.length) { S.modals[S.modals.length - 1].close(); return; }
+      var p = S.trail.pop();
+      if (!p) return;
+      S.accountId = p.accountId;
+      go(p.view, p);
+    });
+  var TABS = ['transactions', 'accounts', 'more']; // Back from these goes Home
+  /** Remember where Back should lead before moving from the current screen to another one. */
+  function leaveTrail(view) {
+    if (view === S.view) return;
+    var i = S.trail.map(function (p) { return p.view; }).indexOf(view);
+    if (view === 'dashboard') S.trail = [];
+    else if (TABS.indexOf(view) >= 0) S.trail = [{ view: 'dashboard', y: 0 }];
+    else if (i >= 0) S.trail = S.trail.slice(0, i);
+    else S.trail.push({ view: S.view, accountId: S.accountId, y: window.pageYOffset || 0 });
+  }
+
   // ---------- modal ----------
   function openModal(title, body, opts) {
     opts = opts || {};
@@ -351,12 +407,14 @@
     document.body.appendChild(backdrop);
     var api = { close: close, el: dialog };
     S.modals.push(api);
+    syncBack();
     function close() {
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onKey);
       if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
       S.modals = S.modals.filter(function (m) { return m !== api; });
+      syncBack();
       Charts.hideTip();
       if (opts.onClose) opts.onClose();
     }
@@ -659,6 +717,8 @@
   })();
 
   function showLogin(message) {
+    S.lockBack = false;
+    syncBack();
     applyTheme('system');
     var msg = h('p', { 'class': 'lock-msg', role: 'status' }, message || '');
     var list = h('div', { 'class': 'lock-profiles' }, h('p', { 'class': 'lock-sub' }, 'Loading...'));
@@ -690,6 +750,8 @@
 
   /** Tap on a profile: Face ID at once when this phone has it for them (the tap lets the prompt open), else the PIN pad. */
   function openProfile(p) {
+    S.lockBack = true;
+    syncBack();
     if (!p.hasPin) { showSetup(p); return; }
     if (!p.lockedMinutes && Bio.supported() && Bio.has(p.id)) showBio(p); else showPin(p);
   }
@@ -865,6 +927,7 @@
     renderShell();
     lastBump = 0;
     bumpIdle();
+    S.trail = S.view === 'dashboard' ? [] : [{ view: 'dashboard', y: 0 }];
     go(S.view);
   }
 
@@ -910,10 +973,13 @@
     el.classList.toggle('hidden', !S.boot.reviewPending);
   }
 
-  function go(view) {
+  /** back: the trail entry when this is a step back (keeps its scroll position). */
+  function go(view, back) {
     if (!S.boot) return;
     if (!VIEWS[view]) view = 'dashboard';
+    if (!back) leaveTrail(view);
     S.view = view;
+    syncBack();
     S.redraw = null;
     Charts.hideTip();
     document.querySelectorAll('[data-view]').forEach(function (b) {
@@ -934,7 +1000,7 @@
     var token = {};
     S.navToken = token;
     var alive = function () { return S.navToken === token && !!S.boot; };
-    Promise.resolve().then(function () { return VIEWS[view].render(el, alive); }).catch(function (e) {
+    Promise.resolve().then(function () { return VIEWS[view].render(el, alive); }).then(function () { if (back && back.y && alive()) window.scrollTo(0, back.y); }).catch(function (e) {
       if (alive() && e.code !== 'AUTH') { clear(el).appendChild(errorBlock(e)); }
     });
     window.scrollTo(0, 0);
